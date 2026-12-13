@@ -8,6 +8,8 @@ Each release is listed here, newest first. The version is `$script:Version` in `
 
 **Added (Windows):** Pantheon shows the weekly usage of Grok subscriptions listed in the seat registry.
 
+**Fixed (Windows):** Long reset countdowns wrap beside the daily trend in seat details.
+
 ## 1.20.0 (2026-12-11)
 
 **Changed (Windows):** Pantheon now checks GitHub for a newer release every hour (was once a day at 00:00) and installs it, keeping your settings.

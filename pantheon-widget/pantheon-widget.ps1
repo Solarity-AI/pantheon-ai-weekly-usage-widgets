@@ -3109,7 +3109,6 @@ function Add-LimitRow {
             [void]$foot.Children.Add($tt)
         }
         $d = New-TextBlock $(if ($m.reset) { $m.reset } else { '' }) 14.7 $Theme.dimB
-        $d.TextWrapping = 'NoWrap'; $d.TextTrimming = 'CharacterEllipsis'
         [void]$foot.Children.Add($d)
         [void]$panel.Children.Add($foot)
     }

@@ -27,7 +27,7 @@ $stripRe = [regex]'(?s)    # >>> WidgetStrip\.cs[^
 .*?    # <<< WidgetStrip\.cs'
 if (-not $stripRe.IsMatch($src)) { throw 'WidgetStrip.cs block not found in pantheon-widget.ps1' }
 $stripBlock = "    # >>> WidgetStrip.cs (generated from shared\WidgetStrip.cs by tools\sync.ps1: edit it there)`n" +
-    "    if (-not ('SolarityWidgets.Strip' -as [type])) {`n        Add-Type -TypeDefinition @'`n" + $cs + "`n'@`n    }`n    # <<< WidgetStrip.cs"
+    "    if (-not ('SolarityWidgets.Strip' -as [type])) {`n        Add-CompiledType @'`n" + $cs + "`n'@`n    }`n    # <<< WidgetStrip.cs"
 $want = $stripRe.Replace($src, $stripBlock.Replace('$', '$$'), 1)
 if ($want -cne $src) {
     if ($Check) { $stale += 'pantheon-widget\pantheon-widget.ps1 (WidgetStrip.cs block)' }

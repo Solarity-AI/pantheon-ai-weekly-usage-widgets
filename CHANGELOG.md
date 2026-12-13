@@ -4,6 +4,8 @@ Each release is listed here, newest first. The version is `$script:Version` in `
 
 ## Unreleased
 
+**Fixed (Windows):** the widget and its installer no longer fail to start when a virus scanner or temp clean-up removes the freshly compiled helper file before Windows PowerShell loads it ("Could not find file ...\Temp\...\.dll"); they compile it again, up to 3 times.
+
 ## 1.21.0 (2026-12-12)
 
 **Added (macOS, Linux):** the macOS menu-bar app and the GNOME extension check GitHub for a newer release every hour and install it, keeping your settings, as the Windows widget does. A copy installed before 1.21.0 gets the hourly check once its installer runs again.

@@ -213,10 +213,25 @@ function Get-WidgetProcesses {
         Where-Object { $_.ProcessId -ne $PID -and $_.CommandLine -and $_.CommandLine -match '(?i)[\\/"\s]pantheon-widget\.ps1' })
 }
 
+function Add-CompiledType {
+    # Add-Type -TypeDefinition, retried when the compiler's temporary .dll is gone before it loads ("Could not find
+    # file ...\Temp\x\x.dll": a virus scanner or temp clean-up on a busy machine, #568). Same as in pantheon-widget.ps1.
+    param([Parameter(Mandatory = $true)][string]$Source, [int]$Tries = 3, [int]$WaitMs = 500)
+    for ($i = 1; ; $i++) {
+        try { Add-Type -TypeDefinition $Source -ErrorAction Stop; return }
+        catch {
+            $e = $_.Exception
+            $transient = $e -is [IO.IOException] -or $e.InnerException -is [IO.IOException] -or "$($e.Message)" -match 'Could not find file|being used by another process'
+            if (-not $transient -or $i -ge $Tries) { throw }
+            Start-Sleep -Milliseconds $WaitMs
+        }
+    }
+}
+
 function Test-WidgetWindow {
     param([int[]]$ProcessIds)
     if (-not ('PantheonInstall.Win' -as [type])) {
-        Add-Type -TypeDefinition @'
+        Add-CompiledType @'
 using System; using System.Collections.Generic; using System.Runtime.InteropServices; using System.Text;
 namespace PantheonInstall { public static class Win {
     delegate bool EnumProc(IntPtr h, IntPtr l);

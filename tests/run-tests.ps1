@@ -16,6 +16,13 @@ $root = Split-Path -Parent $PSScriptRoot
 $work = Join-Path ([IO.Path]::GetTempPath()) ('usage-widget-tests-' + [Guid]::NewGuid().ToString('N').Substring(0, 8))
 $ps = Join-Path $PSHOME 'powershell.exe'
 $fail = 0
+function Invoke-Child {
+    # Runs a child process with its stderr merged into the output. Under 'Stop', Windows PowerShell 5.1 turns the first
+    # stderr line of a 2>&1 native call into a terminating error, which aborted the whole run with no suite result (#568).
+    param([string]$Exe, [object[]]$ArgList)
+    $ErrorActionPreference = 'Continue'
+    & $Exe @ArgList 2>&1
+}
 
 & $ps -NoProfile -ExecutionPolicy Bypass -File (Join-Path $root 'tools\sync.ps1') -Check
 if ($LASTEXITCODE -ne 0) { $fail++ }
@@ -76,7 +83,7 @@ $noUpdater = @(Get-ChildItem -LiteralPath (Join-Path $root 'dist') -Filter '*.zi
 if ($noUpdater.Count -gt 0) { Write-Host "FAIL zip without widget-release-update.ps1 next to: $($noUpdater -join ', ')"; $fail++ } else { Write-Host 'Zips ship the release updater next to each installer' }
 # The release updater (shared\widget-release-update.ps1, the same in every Solarity widget repo): a fake release on disk,
 # no network, no Task Scheduler change.
-$out = & $ps -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'widget-release-update-test.ps1') -Script (Join-Path $root 'shared\widget-release-update.ps1') 2>&1 | Out-String -Width 250
+$out = Invoke-Child $ps @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', (Join-Path $PSScriptRoot 'widget-release-update-test.ps1'), '-Script', (Join-Path $root 'shared\widget-release-update.ps1')) | Out-String -Width 250
 if ($LASTEXITCODE -ne 0) { ($out -split "`r?`n") | Where-Object { $_ -match '^FAIL\s' } | ForEach-Object { Write-Host $_.TrimEnd() }; Write-Host 'FAIL release updater test (tests\widget-release-update-test.ps1)'; $fail++ }
 else { Write-Host ('Release updater OK ({0} checks)' -f ([regex]::Matches($out, '(?m)^PASS ')).Count) }
 
@@ -85,7 +92,7 @@ $suites = @(
     @{ name = 'Pantheon'; file = 'test-pantheon.ps1'; dir = 'pantheon-widget' }
 )
 foreach ($s in @($suites | Where-Object { $Suite -eq 'All' -or $_.name -eq $Suite })) {
-    $out = & $ps -NoProfile -STA -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot $s.file) -Dir (Join-Path $root $s.dir) -Root (Join-Path $work $s.name) 2>&1 | Out-String -Width 250
+    $out = Invoke-Child $ps @('-NoProfile', '-STA', '-ExecutionPolicy', 'Bypass', '-File', (Join-Path $PSScriptRoot $s.file), '-Dir', (Join-Path $root $s.dir), '-Root', (Join-Path $work $s.name)) | Out-String -Width 250
     $sum = [regex]::Match($out, 'PASS=(\d+) FAIL=(\d+)')
     if (-not $sum.Success) { Write-Host $out; Write-Host "FAIL $($s.name) suite did not finish"; $fail++; continue }
     ($out -split "`r?`n") | Where-Object { $_ -match '^FAIL\s' } | ForEach-Object { Write-Host $_.TrimEnd() }

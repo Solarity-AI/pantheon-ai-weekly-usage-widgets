@@ -23,6 +23,17 @@ $invalid = $false
 try { $null = ConvertFrom-PantheonRegistry @{accounts=@($registry.accounts[0], $registry.accounts[0])} $null } catch { $invalid = $true }
 Check 'duplicate seat ids cannot alias histories and alerts' $invalid $invalid
 
+# Olympus renames a quotas collector (Zeus Team -> Zeus) and names each reading's AI account (owner, 2026-12-12).
+$renameRegistry = ConvertFrom-Json '{"accounts":[
+  {"id":"team","label":"Zeus","machines":["station"],"olympusCollectors":{"quotas":"Zeus","otherNames":{"quotas":["Zeus Team"]}},"provider":"anthropic"},
+  {"id":"own","label":"Sol","machines":["station"],"olympusCollectors":{"quotas":"Sol"},"provider":"anthropic"}]}'
+$renameSeats = @(ConvertFrom-PantheonRegistry $renameRegistry $machines)
+$teamOld = [pscustomobject]@{collector='Zeus Team';tool='claude';errorCode=$null}
+$named = [pscustomobject]@{collector='Ancile';tool='claude';account='Sol';errorCode=$null}
+$byRename = Get-PantheonSeatReadings $renameSeats @($teamOld, $named)
+Check 'a renamed quotas collector still reads its seat by its other name' ($byRename['team'].Count -eq 1 -and $byRename['team'][0].collector -eq 'Zeus Team') $byRename['team'].Count
+Check 'a reading Olympus names an account goes to the seat of that name, whichever collector read it' ($byRename['own'].Count -eq 1 -and $byRename['own'][0].collector -eq 'Ancile') $byRename['own'].Count
+
 function Window($name,$kind,$used) {
     [pscustomobject]@{name=$name;kind=$kind;usedPercent=$used;resetsAt=(At 7200)}
 }

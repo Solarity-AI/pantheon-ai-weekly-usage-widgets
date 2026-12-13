@@ -46,6 +46,8 @@ There is no single-test command; the smallest check per change (run each script 
 
 - Any `.ps1` edit: `tools/sync.ps1 -Check` (3 s): parse errors, BOM, generated parts up to date.
 - `shared/widget-release-update.ps1`: `tools/sync.ps1`, then `tests/widget-release-update-test.ps1 -Script shared/widget-release-update.ps1`.
+- `shared/widget-release-update.sh`, `linux/install.sh` or `linux/uninstall.sh`: `sh linux/tests/widget-release-update-test.sh shared/widget-release-update.sh`,
+  then `sh linux/tests/run-docker.sh` (Docker; the Linux CI job). `macos/` changes: `./macos/test.sh` on a Mac (the macOS CI job).
 - `pantheon-widget/pantheon-widget.ps1`, `install.ps1`, `uninstall.ps1`, `watchdog.ps1` or `shared/WidgetStrip.cs`:
   `tools/sync.ps1`, then `tests/run-tests.ps1 -Suite Core` (about 3 min).
 - `pantheon-widget/pantheon-usage.ps1`, `pantheon-view.ps1`, `pantheon-alerts.ps1` or `pantheon-credentials.ps1`:
@@ -75,6 +77,13 @@ There is no single-test command; the smallest check per change (run each script 
   `tools/sync.ps1` copies it byte for byte into `pantheon-widget/`, `install.ps1` runs its `-Register` after a good
   install and `uninstall.ps1` its `-Unregister`. Its test is `tests/widget-release-update-test.ps1` (run by
   `tests/run-tests.ps1`). Both stay pure ASCII without a BOM; change them in every repo together.
+- `shared/widget-release-update.sh` is its macOS and Linux counterpart, the same file in every Solarity widget repo
+  (LF, executable, pure ASCII): `macos/install.sh` and `linux/install.sh` run its `--register` as their last step (a
+  failure is a warning, never a failed install) and the uninstallers its `--unregister`. Its test is
+  `linux/tests/widget-release-update-test.sh` (`sh linux/tests/widget-release-update-test.sh shared/widget-release-update.sh`),
+  run in Docker by `linux/tests/run-docker.sh` with `linux/tests/install-test.sh`; `macos/test.sh` checks the macOS
+  register and uninstall steps. Installer tests set `SOLARITY_WIDGET_UPDATE_NO_TASK=1` and a temporary state folder,
+  so no real systemd timer, crontab or LaunchAgent changes.
 - Scripts stay compatible with Windows PowerShell 5.1 and are saved as UTF-8 with BOM (`.editorconfig`,
   `.gitattributes`); `sync.ps1 -Check` fails otherwise.
 - A version bump changes `$script:Version` in `pantheon-widget/pantheon-widget.ps1` and a new top section in

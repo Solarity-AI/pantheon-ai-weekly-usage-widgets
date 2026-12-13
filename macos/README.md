@@ -38,12 +38,23 @@ The installer:
 2. Copies the app to `~/Applications`.
 3. Adds a LaunchAgent (`~/Library/LaunchAgents/ai.solarity.claude-usage-widget.plist`). It starts the widget at login and restarts it after a crash, but never after *Quit*.
 4. Starts the widget and checks that it runs and can read usage.
+5. Turns on an hourly release check (see Update).
 
 The first reading may make macOS ask whether `security` may read `Claude Code-credentials`. Choose **Always Allow**.
 
 ## Update
 
-From the `pantheon-ai-weekly-usage-widgets` folder:
+The installer adds an hourly release check, the LaunchAgent `ai.solarity.pantheon-usage-widget.release-update`, at the minute of the install. When GitHub has a newer release, it downloads that release's source and runs its `macos/install.sh`, which keeps your settings and history. A check missed during sleep runs on wake. Its log is `~/Library/Application Support/Solarity/widget-updates/pantheon-usage-widget/update.log`.
+
+A copy installed before 1.21.0 gets the hourly check after you run its installer once more, as below.
+
+Turn the check off with `./macos/uninstall.sh`, or keep the app and run:
+
+```bash
+sh shared/widget-release-update.sh --unregister --widget "Pantheon usage widget"
+```
+
+To update by hand, from the `pantheon-ai-weekly-usage-widgets` folder:
 
 ```bash
 git pull
@@ -61,7 +72,7 @@ The installer replaces the app in place and keeps your settings and history.
 ./macos/uninstall.sh
 ```
 
-This removes the app, its LaunchAgent and its data. Add `--keep-data` to keep settings and history. Your Claude Code sign-in is never touched.
+This removes the app, its LaunchAgent, its hourly release check and its data. Add `--keep-data` to keep settings and history. Your Claude Code sign-in is never touched.
 
 ## How it works
 

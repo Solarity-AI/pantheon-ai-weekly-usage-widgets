@@ -2,7 +2,10 @@
 # SPDX-FileCopyrightText: 2026 Solarity AI LLC <https://solarityai.com>
 # SPDX-License-Identifier: LicenseRef-Solarity-AI-Use
 # Runs linux/install.sh against fake gnome-shell, gnome-extensions and gsettings in a temporary home.
+# SOLARITY_WIDGET_UPDATE_NO_TASK=1: the hourly release check registers in the temporary state folder and never
+# touches systemd or the crontab.
 set -u
+unset SOLARITY_WIDGET_UPDATE_HOME SOLARITY_WIDGET_UPDATE_TASK_FILE 2>/dev/null
 here=$(cd "$(dirname "$0")/.." && pwd)
 tmp=$(mktemp -d); fails=0
 mkdir -p "$tmp/bin"
@@ -13,13 +16,27 @@ fake() {   # fake <state> <enable exit code> <gnome-shell version>
   printf '#!/bin/sh\nf=%s/gsettings.txt\ncase "$1" in get) cat "$f" 2>/dev/null || echo "@as []";; set) echo "$4" > "$f";; esac\n' "$tmp" > "$tmp/bin/gsettings"
   chmod +x "$tmp/bin/"*
 }
-run() { HOME=$tmp XDG_DATA_HOME=$tmp/share PATH="$tmp/bin:$PATH" sh "$here/install.sh" 2>&1; }
+state_home=$tmp/state
+run() { HOME=$tmp XDG_DATA_HOME=$tmp/share XDG_STATE_HOME=$state_home SOLARITY_WIDGET_UPDATE_NO_TASK=1 PATH="$tmp/bin:$PATH" sh "$here/install.sh" 2>&1; }
+updates=$tmp/state/solarity/widget-updates/pantheon-usage-widget
+version=$(sed -n 's/^## \([0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*\).*/\1/p' "$here/../CHANGELOG.md" | head -n 1)
+uninstall() { HOME=$tmp XDG_DATA_HOME=$tmp/share XDG_STATE_HOME=$tmp/state SOLARITY_WIDGET_UPDATE_NO_TASK=1 PATH="$tmp/bin:$PATH" sh "$1" 2>&1; }
 ext=$tmp/share/gnome-shell/extensions/aiusage@solarity-ai
 
 fake INITIALIZED 0 46.2
 out=$(run)
 check "first install says Enabled" "$out" "Enabled"
 check "GNOME 46 gets the ES-module source" "$(cat "$ext/extension.js")" "^import GLib from"
+# The hourly release check: a good install registers it with the repo's version (CHANGELOG.md).
+check "a good install turns on the hourly release check" "$out" "Hourly release check is on"
+check "the release check records version $version" "$(cat "$updates/config" 2>/dev/null)" "^version=$version$"
+check "the release check records the repo and installer" "$(cat "$updates/config" 2>/dev/null)" "^installer=linux/install.sh$"
+# A release check that cannot register (its state folder cannot be created) is a warning, never a failed install.
+: > "$tmp/not-a-folder"; state_home=$tmp/not-a-folder/state
+out=$(run); code=$?
+check "a failing release check register warns" "$out" "hourly release check could not be turned on"
+check "a failing release check register keeps the install good" "$code" "^0$"
+state_home=$tmp/state
 fake ACTIVE 0 46.2
 out=$(run)
 check "reinstall while active asks for a log-out" "$out" "Log out and back in to load the new version"
@@ -64,9 +81,19 @@ rm -f "$tmp/bin/gjs"
 
 # TC-307: uninstall takes the uuid out of the enabled list that install.sh may have written.
 echo "['other-extension@example.test', 'aiusage@solarity-ai']" > "$tmp/gsettings.txt"
-HOME=$tmp XDG_DATA_HOME=$tmp/share PATH="$tmp/bin:$PATH" sh "$here/uninstall.sh" >/dev/null 2>&1
+check "the release check is registered before uninstall" "$([ -f "$updates/config" ] && echo yes)" "yes"
+uninstall "$here/uninstall.sh" >/dev/null
 check "uninstall keeps other extensions only" "$(cat "$tmp/gsettings.txt")" "^\['other-extension@example.test'\]$"
 check "uninstall removes the extension folder" "$([ -d "$ext" ] && echo kept || echo gone)" "gone"
+check "uninstall turns the hourly release check off" "$([ -d "$updates" ] && echo kept || echo gone)" "gone"
+out=$(uninstall "$here/uninstall.sh"); code=$?
+check "uninstall with nothing registered is no error" "$code" "^0$"
+# An uninstall.sh without the repo's updater next to it uses the copy in the release check's state folder.
+fake INITIALIZED 0 46.2
+run >/dev/null
+mkdir -p "$tmp/copy/linux"; cp "$here/uninstall.sh" "$tmp/copy/linux/"
+uninstall "$tmp/copy/linux/uninstall.sh" >/dev/null
+check "uninstall without the repo's updater uses the state folder's copy" "$([ -d "$updates" ] && echo kept || echo gone)" "gone"
 
 rm -rf "$tmp"
 echo "$fails failed"

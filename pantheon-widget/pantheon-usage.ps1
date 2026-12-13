@@ -41,8 +41,13 @@ function ConvertFrom-PantheonRegistry($Registry, $Machines) {
             if ($machine.olympusCollector) { $machine.olympusCollector }
             foreach ($alias in $machine.formerCollectorNames) { if ($alias) { $alias } }
         }
+        # A quotas collector renamed in Olympus (Zeus Team -> Zeus) keeps its other names in otherNames.quotas.
+        $other = $account.olympusCollectors.PSObject.Properties['otherNames']
+        $otherQuotas = if ($other -and $other.Value.PSObject.Properties['quotas']) { @($other.Value.quotas) } else { @() }
+        $collectors = @(@([string]$account.olympusCollectors.quotas) + $otherQuotas | Where-Object { $_ })
         [pscustomobject]@{ id=$id; name=[string]$account.label; tool=$tool
-            collector=[string]$account.olympusCollectors.quotas; machineCollectors=@($machineCollectors); machine=($names -join ', ') }
+            collector=[string]$account.olympusCollectors.quotas; collectors=$collectors
+            machineCollectors=@($machineCollectors); machine=($names -join ', ') }
     }
 }
 
@@ -146,15 +151,18 @@ function Get-PantheonReadings([Security.SecureString]$Token) {
     return $reply.result.structuredContent.quotas.readings
 }
 
-# The quota API identifies a tool and collector, not an account. An unregistered
-# collector is unambiguous for a single seat; shared tools require a registry match.
+# Olympus names the AI account of a reading (Zeus, Apollo...): the seat with that name gets it. An older
+# Olympus identifies only a tool and collector: an unregistered collector is unambiguous for a single seat;
+# shared tools require a registry match (the seat's quotas collector or one of its other names first).
 function Get-PantheonSeatReadings($Seats, $Readings) {
     $bySeat = @{}
     foreach ($reading in $Readings) {
         if (-not $reading.collector -or $reading.errorCode) { continue }
         $matches = @($Seats | Where-Object tool -eq $reading.tool)
         if ($matches.Count -gt 1) {
-            $primary = @($matches | Where-Object collector -eq $reading.collector)
+            $account = $reading.PSObject.Properties['account']
+            $primary = @(if ($account -and $account.Value) { $matches | Where-Object name -eq ([string]$account.Value) })
+            if (-not $primary.Count) { $primary = @($matches | Where-Object { $reading.collector -in @($_.collectors) }) }
             if ($primary.Count) { $matches = $primary }
             else { $matches = @($matches | Where-Object { $reading.collector -in $_.machineCollectors }) }
         }

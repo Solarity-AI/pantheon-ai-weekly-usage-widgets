@@ -10,7 +10,7 @@
 [![Windows 10 and 11](https://img.shields.io/badge/Windows-10%20%7C%2011-0078D4)](#requirements)
 
 <!-- solarity-loc:start -->
-![~12k lines of code](.github/badges/lines-of-code.svg)
+![~13k lines of code](.github/badges/lines-of-code.svg)
 <!-- solarity-loc:end -->
 
 **Pantheon** puts the weekly usage of every AI account your team uses (Claude, Codex and Antigravity seats) into 1 pill on the Windows taskbar. It reads each account's quotas from Olympus, so 1 widget on 1 PC shows every seat on every machine, and when each one runs out at its current pace.
@@ -66,6 +66,8 @@ The installer copies the widget to `%LOCALAPPDATA%\PantheonWidget`. It adds a St
 ```powershell
 schtasks /Delete /TN "Pantheon usage widget release update" /F
 ```
+
+**macOS and Linux updates:** `macos/install.sh` (the menu-bar app) and `linux/install.sh` (the GNOME extension) also turn on an hourly release check, run by `shared/widget-release-update.sh`: a LaunchAgent on macOS, a systemd user timer (or a crontab line) on Linux, at the minute of the install. A newer release's own installer runs and keeps your settings. The log is `~/Library/Application Support/Solarity/widget-updates/pantheon-usage-widget/update.log` on macOS and `~/.local/state/solarity/widget-updates/pantheon-usage-widget/update.log` on Linux. `macos/uninstall.sh` or `linux/uninstall.sh` turns it off; to keep the widget, run `sh shared/widget-release-update.sh --unregister --widget "Pantheon usage widget"` from the repo folder. A copy installed before 1.21.0 gets the hourly check after its installer runs once more.
 
 ## Uninstall
 

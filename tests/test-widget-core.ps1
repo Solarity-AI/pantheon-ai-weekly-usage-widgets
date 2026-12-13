@@ -764,4 +764,6 @@ try {
 Check 'start-up: the widget logs "started v" within 45 s and is still running 5 s later (no fatal start error)' ($suStarted -and $suAlive -and $suLines -notmatch 'fatal:') "started=$suStarted alive=$suAlive exit=$(if ($suProc -and $suProc.HasExited) { $suProc.ExitCode }) log: $suLines"
 
 $results | Format-Table -AutoSize -Wrap | Out-String -Width 220
+# Each failure's detail on its own line, so a CI log says what failed, not only which check.
+$results | Where-Object Result -eq 'FAIL' | ForEach-Object { 'FAIL detail: {0} :: {1}' -f $_.Check, $_.Detail }
 "PASS={0} FAIL={1}" -f @($results | Where-Object Result -eq 'PASS').Count, @($results | Where-Object Result -eq 'FAIL').Count

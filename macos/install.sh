@@ -12,6 +12,22 @@ label="ai.solarity.claude-usage-widget"
 plist="$HOME/Library/LaunchAgents/$label.plist"
 domain="gui/$(id -u)"
 
+# The hourly release check (shared/widget-release-update.sh, the same file in every Solarity widget repo): a newer
+# GitHub release installs by itself. It never fails the install; macos/test.sh runs this function on its own.
+register_release_check() {
+  local root updater log_dir
+  root="$(cd "$here/.." && pwd)"
+  updater="$root/shared/widget-release-update.sh"
+  log_dir="$HOME/Library/Application Support/Solarity/widget-updates/pantheon-usage-widget"
+  if [ -f "$updater" ] && sh "$updater" --register --widget "Pantheon usage widget" --repo Solarity-AI/pantheon-ai-weekly-usage-widgets \
+       --installer macos/install.sh --source-dir "$root" >/dev/null 2>&1; then
+    echo "${green}✅ Hourly release check is on: a newer release installs by itself (log: $log_dir/update.log).${off}"
+  else
+    echo "${yellow}⚠ The hourly release check could not be turned on (see $log_dir/update.log). The widget itself is installed.${off}"
+  fi
+  return 0
+}
+
 "$here/build.sh" || { echo "${red}❌ build failed${off}"; exit 1; }
 echo
 
@@ -68,3 +84,6 @@ else
   echo "${yellow}⚠ No live data yet: $(echo "$result" | sed -n 's/.*"error":"\(.*\)"}/\1/p' | sed 's/\\"/"/g')${off}"
   echo "${yellow}  If macOS asks whether \"security\" may read \"Claude Code-credentials\", choose Always Allow.${off}"
 fi
+
+echo
+register_release_check

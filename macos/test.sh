@@ -5,7 +5,7 @@
 # (fake sign-in, no network, no Keychain).
 set -uo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
-green=$'\e[32m'; red=$'\e[31m'; off=$'\e[0m'
+green=$'\e[32m'; red=$'\e[31m'; yellow=$'\e[33m'; off=$'\e[0m'
 bin="$here/build/Claude Usage.app/Contents/MacOS/ClaudeUsage"
 mock=""; tmp="$(mktemp -d)"; trap '[ -n "$mock" ] && { kill "$mock"; wait "$mock"; } 2>/dev/null; rm -rf "$tmp"' EXIT
 fail=0

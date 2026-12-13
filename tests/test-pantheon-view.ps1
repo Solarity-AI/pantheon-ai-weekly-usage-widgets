@@ -68,6 +68,9 @@ foreach ($width in 360, 1536, 2560) {
                     $labelBottom + $days.Height -le $viewer.ViewportHeight + 1) "$labelBottom of $($viewer.ViewportHeight) DIP"
             }
             $limit = $script:UI.Rows.Children[0]
+            $resetLabel = @($limit.Children[-1].Children | Where-Object { $_.Text -like 'Resets *' })[0]
+            Check "the full reset time can wrap beside the daily trend at $width px" (
+                $resetLabel.TextWrapping -eq 'Wrap' -and $resetLabel.TextTrimming -eq 'None') $resetLabel.Text
             Check "limit and pace details contain no progress bars at $width px" (
                 @($limit.Children | Where-Object { $_ -is [Windows.Controls.DockPanel] }).Count -eq $limit.Children.Count -and
                 $null -eq $script:UI.PaceBarHost.Child) $limit.Children.Count

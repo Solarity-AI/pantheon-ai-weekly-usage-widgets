@@ -858,7 +858,8 @@ function New-PantheonRenderData {
         @('Lyra', 'Notebook', 22, 0, 'On pace'),
         @('Polaris', 'Workstation', 6, 0, 'On pace'),
         @('Hyperion · Gemini', 'Studio, Lab', 34, $null, $null),
-        @('Hyperion · Claude and GPT', 'Studio, Lab', 30, $null, $null))
+        @('Hyperion · Claude and GPT', 'Studio, Lab', 30, $null, $null),
+        @('Kronos', 'Studio, Workstation, Lab', 34, $null, $null))
     # Each seat's shares for output, pace, active, quality, efficiency and readiness; $null means no data.
     $shareSets = @(@(0.95,0.9,1,0.9,1,1), @(0.8,0.6,0.9,0.7,0.8,1), @(0.7,0.5,0.8,0.6,0.7,1),
         @(0.3,0.4,0.6,0.5,0.6,1), @(0.9,0.85,0.8,0.8,0.7,1), @(0.4,$null,0.5,$null,0.6,0), @(0.6,0.5,0.7,$null,0.5,1), @(0.7,0.8,0.75,0.6,0.8,1))
@@ -888,7 +889,8 @@ function New-PantheonRenderData {
     }
     $rows = @(for ($i = 0; $i -lt $fixture.Count; $i++) {
         $name,$machine,$weekly,$session,$pace = $fixture[$i]
-        if ($Kind -eq 'pools' -and $i -ge 7) {
+        $isPool = $name.StartsWith('Hyperion · ')
+        if ($Kind -eq 'pools' -and $isPool) {
             $weekly,$session = if ($i -eq 7) { 93, 48 } else { 91, 0 }
         } elseif ($Kind -eq 'stale') {
             $weekly = $null; $session = $null
@@ -901,7 +903,7 @@ function New-PantheonRenderData {
                 @{t = [long](($reset-604800) + ($read - ($reset-604800)) * $progress); p = [Math]::Round($weekly * [Math]::Pow($progress, 1.35))}
             }
         })
-        $seatId = if ($i -ge 7) { 'pool-seat' } else { "seat-$i" }
+        $seatId = if ($isPool) { 'pool-seat' } else { "seat-$i" }
         [pscustomobject]@{id="row-$i"; seatId=$seatId; score=$scores[$seatId]
             name=$name; machine=$machine; weekly=$weekly; fiveHour=$session; stale=($null -eq $weekly)
             reset=$reset; sessionReset=($nowUnix + 7200); lastRead=$read; history=$points; pace=$pace

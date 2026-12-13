@@ -19,7 +19,7 @@ function Get-PantheonPercent($Value) {
 }
 
 function ConvertFrom-PantheonRegistry($Registry, $Machines) {
-    $tools = @{ anthropic = 'claude'; openai = 'codex'; google = 'antigravity' }
+    $tools = @{ anthropic = 'claude'; openai = 'codex'; google = 'antigravity'; xai = 'grok' }
     if ($Registry.accounts -isnot [array]) { throw 'Invalid Company Dashboard seat registry.' }
     $machineById = @{}
     foreach ($machine in $Machines.machines) {

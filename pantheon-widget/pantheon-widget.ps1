@@ -1200,9 +1200,25 @@ function Invoke-Alerts {
 
 # ---------------------------------------------------------------- Win32 / WPF setup
 
+function Add-CompiledType {
+    # Add-Type -TypeDefinition, retried when the compiler's temporary .dll is gone before it loads ("Could not find
+    # file ...\Temp\x\x.dll": a virus scanner or temp clean-up on a busy machine, seen on the hosted CI runner, #568).
+    # Compile errors and anything else are thrown at once.
+    param([Parameter(Mandatory = $true)][string]$Source, [int]$Tries = 3, [int]$WaitMs = 500)
+    for ($i = 1; ; $i++) {
+        try { Add-Type -TypeDefinition $Source -ErrorAction Stop; return }
+        catch {
+            $e = $_.Exception
+            $transient = $e -is [IO.IOException] -or $e.InnerException -is [IO.IOException] -or "$($e.Message)" -match 'Could not find file|being used by another process'
+            if (-not $transient -or $i -ge $Tries) { throw }
+            Start-Sleep -Milliseconds $WaitMs
+        }
+    }
+}
+
 function Initialize-Native {
     if (-not ('UsageWidget.Native' -as [type])) {
-        Add-Type -TypeDefinition @'
+        Add-CompiledType @'
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -1432,7 +1448,7 @@ namespace UsageWidget {
     }
     # >>> WidgetStrip.cs (generated from shared\WidgetStrip.cs by tools\sync.ps1: edit it there)
     if (-not ('SolarityWidgets.Strip' -as [type])) {
-        Add-Type -TypeDefinition @'
+        Add-CompiledType @'
 // WidgetStrip.cs: a shared strip across the top of the primary monitor that the Solarity taskbar widgets sit on
 // instead of the taskbar. Windows reserves it like a second taskbar (an AppBar), so maximized windows stop below it
 // and the taskbar, which Quick Settings lifts above every always-on-top window, can no longer cover the pills.

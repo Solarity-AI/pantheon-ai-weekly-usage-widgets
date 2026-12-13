@@ -11,6 +11,8 @@ if (Test-Path $Root) { Remove-Item $Root -Recurse -Force }
 $results = New-Object System.Collections.ArrayList
 $src1 = Get-Content $Widget -Raw
 function Check($name, [bool]$ok, $detail) { [void]$results.Add([pscustomobject]@{ Result = $(if ($ok) { 'PASS' } else { 'FAIL' }); Check = $name; Detail = "$detail" }) }
+# A child process with its stderr merged into the output: under 'Stop', a 2>&1 native call's first stderr line would end this suite (#568).
+function Invoke-Child([string]$Exe, [object[]]$ArgList) { $ErrorActionPreference = 'Continue'; & $Exe @ArgList 2>&1 }
 
 # Widget functions loaded via AST only (widget is never run)
 $tok = $null; $err = $null
@@ -19,7 +21,7 @@ $want = 'ConvertTo-UtcTime', 'ConvertTo-Unix', 'Get-Left', 'Format-Percent', 'Ge
     'Get-PaceInfo', 'Get-PaceView', 'Write-AtomicText', 'Get-PillFitHeight', 'New-History', 'Read-History', 'Add-HistorySample', 'ConvertTo-HistoryJson', 'Get-ClearX', 'Write-Log',
     'Format-Number', 'Format-Share', 'Format-Points', 'Test-Snoozed', 'Get-SnoozeUntil', 'Format-SnoozeEnd', 'Get-SameWindowSamples', 'Get-DailyBudget', 'Get-ChartGeometry', 'Get-Trend', 'Get-AlertsDue', 'ConvertTo-Settings', 'Add-WindowSample', 'Get-SpendValue', 'Format-DayTime', 'Format-ResetLine', 'Format-UsedShare', 'Get-PaceSummary', 'Get-WindowLabel', 'Invoke-Alerts', 'Get-BindingLimit',
     'Read-JsonFile', 'Write-FlushedText', 'Save-CorruptCopy', 'Test-InBackoff', 'Test-CollectorBusy', 'Read-AlertsSent', 'Test-AlertSent', 'Get-ClampedPosition', 'Format-AlertAt', 'Get-IdleSessionSummary',
-    'Format-ResetWhen', 'Get-CardLayout', 'Get-ContrastRatio', 'Get-AccentText', 'Get-LimitRowModel', 'Get-HeaderTint', 'Format-Age', 'Format-Credits'
+    'Format-ResetWhen', 'Get-CardLayout', 'Get-ContrastRatio', 'Get-AccentText', 'Get-LimitRowModel', 'Get-HeaderTint', 'Format-Age', 'Format-Credits', 'Add-CompiledType'
 $script:AppDir = $Root; $script:LogPath = Join-Path $Root 'widget.log'; $script:HistoryDays = 15; $script:AnchorGapPx = 8; $script:Inv = [Globalization.CultureInfo]::InvariantCulture
 foreach ($f in $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $want -contains $n.Name }, $true)) { . ([scriptblock]::Create($f.Extent.Text)) }
 foreach ($a2 in $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.AssignmentStatementAst] -and $n.Left.Extent.Text -in '$script:PillXaml', '$script:CardXaml', '$script:Thresholds' }, $true)) { . ([scriptblock]::Create($a2.Extent.Text)) }
@@ -145,8 +147,32 @@ Check 'release updates (source check): uninstall turns the check off outside the
 Check 'Pill fits the 50px top strip @125% (<=48px)' ((Get-PillFitHeight 50 1.25) * 1.25 -le 48 -and (Get-PillFitHeight 50 1.25) -ge 24) (Get-PillFitHeight 50 1.25)
 $stripCs = [IO.File]::ReadAllText((Join-Path (Split-Path $Dir) 'shared\WidgetStrip.cs')).Replace("`r`n", "`n").TrimEnd("`n")
 $widgetSrc = [IO.File]::ReadAllText($Widget).Replace("`r`n", "`n")
-Check 'WidgetStrip.cs embedded verbatim in the widget' ($widgetSrc.Contains("Add-Type -TypeDefinition @'`n" + $stripCs + "`n'@")) 'run tools\sync.ps1'
-if (-not ('SolarityWidgets.Strip' -as [type])) { Add-Type -TypeDefinition $stripCs }
+Check 'WidgetStrip.cs embedded verbatim in the widget' ($widgetSrc.Contains("Add-CompiledType @'`n" + $stripCs + "`n'@")) 'run tools\sync.ps1'
+# #568: the compiler's temporary .dll can vanish before Add-Type loads it ("Could not find file ...\Temp\x\x.dll");
+# Add-CompiledType compiles again, while a real compile error still fails at once.
+$script:CtCalls = 0; $script:CtFail = 1
+function Add-Type { param($TypeDefinition, $ErrorAction) [void]$TypeDefinition; [void]$ErrorAction; $script:CtCalls++; if ($script:CtCalls -le $script:CtFail) { throw (New-Object IO.FileNotFoundException "Could not find file 'C:\Temp\ab12\ab12.dll'.") } }
+$ctErr = ''; try { Add-CompiledType 'public class X {}' -WaitMs 1 } catch { $ctErr = $_.Exception.Message }
+Check '#568: a vanished compiler .dll is compiled again and succeeds' ($ctErr -eq '' -and $script:CtCalls -eq 2) "calls=$($script:CtCalls) err=$ctErr"
+$script:CtCalls = 0; $script:CtFail = 99; $ctErr = ''; try { Add-CompiledType 'public class X {}' -WaitMs 1 } catch { $ctErr = $_.Exception.Message }
+Check '#568: a .dll that keeps vanishing fails after 3 tries with the real error' ($script:CtCalls -eq 3 -and $ctErr -match 'Could not find file') "calls=$($script:CtCalls) err=$ctErr"
+function Add-Type { param($TypeDefinition, $ErrorAction) [void]$TypeDefinition; [void]$ErrorAction; $script:CtCalls++; throw 'Cannot add type. Compilation errors occurred.' }
+$script:CtCalls = 0; $ctErr = ''; try { Add-CompiledType 'public class X {' -WaitMs 1 } catch { $ctErr = $_.Exception.Message }
+Check '#568: a compile error is not retried' ($script:CtCalls -eq 1 -and $ctErr -match 'Compilation errors') "calls=$($script:CtCalls) err=$ctErr"
+Remove-Item function:Add-Type
+# Guard: every C# compile in the widget and the installer goes through Add-CompiledType.
+foreach ($ctFile in @($Widget, (Join-Path $Dir 'install.ps1'))) {
+    $ctAst = [System.Management.Automation.Language.Parser]::ParseFile($ctFile, [ref]$null, [ref]$null)
+    $ctBare = @($ctAst.FindAll({ param($n) $n -is [System.Management.Automation.Language.CommandAst] -and $n.GetCommandName() -eq 'Add-Type' -and $n.Extent.Text -match '-TypeDefinition' }, $true) | Where-Object {
+        $p = $_.Parent; while ($p -and -not ($p -is [System.Management.Automation.Language.FunctionDefinitionAst])) { $p = $p.Parent }; -not $p -or $p.Name -ne 'Add-CompiledType' })
+    Check "#568: $(Split-Path -Leaf $ctFile) compiles C# only through Add-CompiledType" ($ctBare.Count -eq 0) (($ctBare | ForEach-Object { "line $($_.Extent.StartLineNumber)" }) -join ', ')
+}
+# #568: a child that writes to stderr no longer ends the test run; its output and exit code still come back.
+$icOut = (Invoke-Child powershell.exe @('-NoProfile', '-Command', '[Console]::Error.WriteLine(''child-stderr''); ''child-stdout''; exit 3')) | Out-String; $icExit = $LASTEXITCODE
+Check '#568: a child writing to stderr returns its output and exit code without stopping the suite' ($icExit -eq 3 -and $icOut -match 'child-stderr' -and $icOut -match 'child-stdout') "exit=$icExit"
+$icBare = @(foreach ($icFile in @((Join-Path $PSScriptRoot 'run-tests.ps1'), $PSCommandPath)) { Select-String -LiteralPath $icFile -Pattern '&\s*(\$ps|powershell\.exe)\b[^\r\n]*2>&1' | ForEach-Object { "$(Split-Path -Leaf $icFile):$($_.LineNumber)" } })
+Check '#568: the test runners start child PowerShells only through Invoke-Child' ($icBare.Count -eq 0) ($icBare -join ', ')
+if (-not ('SolarityWidgets.Strip' -as [type])) { Add-CompiledType $stripCs }
 $mon = New-Object SolarityWidgets.Strip+RECT; $mon.Left = 0; $mon.Top = 0; $mon.Right = 1920; $mon.Bottom = 1200
 $sw = [SolarityWidgets.Strip]::Wanted($mon, 120)
 Check 'Strip is 40 DIP (50px @125%) across the top of the monitor' ($sw.Left -eq 0 -and $sw.Top -eq 0 -and $sw.Right -eq 1920 -and $sw.Bottom -eq 50) "$($sw.Left),$($sw.Top),$($sw.Right),$($sw.Bottom)"
@@ -660,7 +686,7 @@ Remove-Item function:Update-Placement
 # ---- --render: PNGs of every fixture, nothing written to the real widget folder
 $rdOut = Join-Path $Root 'render'; $rdLad = Join-Path $Root 'render-lad'; [void](New-Item -ItemType Directory -Path $rdLad -Force)
 $saveLad = $env:LOCALAPPDATA
-try { $env:LOCALAPPDATA = $rdLad; $rdText = & powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -File $Widget --render $rdOut --scales 100,125 2>&1; $rdExit = $LASTEXITCODE } finally { $env:LOCALAPPDATA = $saveLad }
+try { $env:LOCALAPPDATA = $rdLad; $rdText = Invoke-Child powershell.exe @('-NoProfile', '-STA', '-ExecutionPolicy', 'Bypass', '-File', $Widget, '--render', $rdOut, '--scales', '100,125'); $rdExit = $LASTEXITCODE } finally { $env:LOCALAPPDATA = $saveLad }
 $rdPngs = @(Get-ChildItem -Path $rdOut -Filter *.png -ErrorAction SilentlyContinue)
 $rdTxt = $(if (Test-Path (Join-Path $rdOut 'render.txt')) { (Get-Content (Join-Path $rdOut 'render.txt') -Raw).Trim() } else { '' })
 Check '--render --scales 100,125: 46 PNGs (pill x3 scales and card x2 scales per fixture, plus the menu x2 scales, both themes) and render.txt' ($rdExit -eq 0 -and $rdPngs.Count -eq 46 -and $rdTxt -eq '46 images') "exit=$rdExit pngs=$($rdPngs.Count) txt=$rdTxt $($rdText -join ' ')"
@@ -679,7 +705,7 @@ $rdSizes = $(if (Test-Path (Join-Path $rdOut 'card-sizes.txt')) { @(Get-Content 
 $rdData = @($rdSizes | Where-Object { $_ -notmatch '^card-\w+-signin:' })
 Check '--render: card-sizes.txt lists 8 cards; the 6 with readings are exactly 1536 x 872 DIP (short and long content alike); none clipped' ($rdSizes.Count -eq 8 -and $rdData.Count -eq 6 -and @($rdData | Where-Object { $_ -match ': 1536 x 872 DIP,' }).Count -eq 6 -and @($rdSizes | Where-Object { $_ -match 'CLIPPED' }).Count -eq 0) ($rdSizes -join '; ')
 $rdWide = Join-Path $Root 'render-wide'
-try { $env:LOCALAPPDATA = $rdLad; [void](& powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -File $Widget --render $rdWide --monitor 2560x1440 --work-area 2560x1352 --scales 100,150 2>&1) } finally { $env:LOCALAPPDATA = $saveLad }
+try { $env:LOCALAPPDATA = $rdLad; [void](Invoke-Child powershell.exe @('-NoProfile', '-STA', '-ExecutionPolicy', 'Bypass', '-File', $Widget, '--render', $rdWide, '--monitor', '2560x1440', '--work-area', '2560x1352', '--scales', '100,150')) } finally { $env:LOCALAPPDATA = $saveLad }
 $rdW = @(Get-Content (Join-Path $rdWide 'card-sizes.txt') -ErrorAction SilentlyContinue)
 $rdWpx = @(foreach ($n in 'card-dark-sample-100.png', 'card-dark-sample-150.png') { $pth = Join-Path $rdWide $n; $(if (Test-Path $pth) { $im = [Drawing.Image]::FromFile($pth); try { $im.Width } finally { $im.Dispose() } } else { 0 }) })
 Check '--render --monitor 2560x1440 --scales 100,150: 2560 x 1352 DIP (the work area) on the 6 cards with readings, 2 columns, 3900 px at 150%, none clipped' ($rdWpx[0] - 40 -in 2560, 2561 -and $rdWpx[1] -in 3899, 3900, 3901 -and @($rdW | Where-Object { $_ -match '2560 x 1352 DIP, 2 column' }).Count -eq 6 -and @($rdW | Where-Object { $_ -match 'CLIPPED' }).Count -eq 0) "px=$($rdWpx -join ','); $($rdW -join '; ')"
@@ -720,9 +746,9 @@ $pbLad = Join-Path $Root 'probe-lad'; [void](New-Item -ItemType Directory -Path 
 $pbOut = Join-Path $pbDir 'probe.json'
 try {
     $env:LOCALAPPDATA = $pbLad; $env:PROBE_FAKE_EXIT = '0'
-    [void](& powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -File (Join-Path $pbDir 'pantheon-widget.ps1') --probe $pbOut 2>&1); $pbExit = $LASTEXITCODE
+    [void](Invoke-Child powershell.exe @('-NoProfile', '-STA', '-ExecutionPolicy', 'Bypass', '-File', (Join-Path $pbDir 'pantheon-widget.ps1'), '--probe', $pbOut)); $pbExit = $LASTEXITCODE
     $env:PROBE_FAKE_EXIT = '3'
-    $pbStdout = (& powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -File (Join-Path $pbDir 'pantheon-widget.ps1') --probe 2>&1) -join "`n"; $pbExit2 = $LASTEXITCODE
+    $pbStdout = (Invoke-Child powershell.exe @('-NoProfile', '-STA', '-ExecutionPolicy', 'Bypass', '-File', (Join-Path $pbDir 'pantheon-widget.ps1'), '--probe')) -join "`n"; $pbExit2 = $LASTEXITCODE
 } finally { $env:LOCALAPPDATA = $saveLad; Remove-Item Env:\PROBE_FAKE_EXIT -ErrorAction SilentlyContinue }
 $pb = $null; try { $pb = Get-Content $pbOut -Raw | ConvertFrom-Json } catch { }
 Check '--probe: reading, exit code, time, diag: and warn: lines in the JSON, exit 0' ($pbExit -eq 0 -and $null -ne $pb -and $pb.product -eq 'pantheon' -and $pb.collector_exit -eq 0 -and $null -ne $pb.collector_seconds -and $pb.weekly.used -eq 42 -and $pb.weekly.resets_in_seconds -gt 0 -and $pb.diagnostics.http_calls -eq '1' -and @($pb.warnings).Count -eq 1 -and $pb.status -eq 'ok') "exit=$pbExit json=$(if ($pb) { ($pb | ConvertTo-Json -Compress -Depth 4).Substring(0, 200) })"

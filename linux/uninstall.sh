@@ -13,4 +13,9 @@ case "$list" in
     gsettings set org.gnome.shell enabled-extensions "$new" 2>/dev/null || true ;;
 esac
 rm -rf "${XDG_DATA_HOME:-$HOME/.local/share}/gnome-shell/extensions/$uuid" "${XDG_CONFIG_HOME:-$HOME/.config}/aiusage"
-printf '\033[32m✅ AI Usage removed.\033[0m\n'
+# The hourly release check that install.sh turned on: the repo's updater, else the copy in its state folder.
+# Nothing registered is not an error.
+updater="$(cd "$(dirname "$0")/.." && pwd)/shared/widget-release-update.sh"
+[ -f "$updater" ] || updater="${SOLARITY_WIDGET_UPDATE_HOME:-${XDG_STATE_HOME:-$HOME/.local/state}/solarity/widget-updates}/pantheon-usage-widget/widget-release-update.sh"
+if [ -f "$updater" ]; then sh "$updater" --unregister --widget "Pantheon usage widget" >/dev/null 2>&1 || true; fi
+printf '\033[32m✅ AI Usage removed, and its hourly release check is off.\033[0m\n'

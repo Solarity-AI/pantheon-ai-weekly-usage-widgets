@@ -6,3 +6,5 @@
 *.cmd text eol=crlf
 tools/privacy-check.sh text eol=lf
 linux/** text eol=lf
+# Shell scripts run on macOS and Linux: always LF (shared/widget-release-update.sh is the same in every widget repo).
+*.sh text eol=lf

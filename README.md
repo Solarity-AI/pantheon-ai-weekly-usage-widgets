@@ -13,7 +13,7 @@
 ![~13k lines of code](.github/badges/lines-of-code.svg)
 <!-- solarity-loc:end -->
 
-**Pantheon** puts the weekly usage of every AI account your team uses (Claude, Codex and Antigravity seats) into 1 pill on the Windows taskbar. It reads each account's quotas from Olympus, so 1 widget on 1 PC shows every seat on every machine, and when each one runs out at its current pace.
+**Pantheon** puts the weekly usage of your team's Claude, Codex, Antigravity and Grok accounts into 1 pill on the Windows taskbar. It reads each account's quotas from Olympus, so 1 widget on 1 PC shows every seat on every machine, and when each one runs out at its current pace.
 
 **[Website](https://solarity-ai.github.io/pantheon-ai-weekly-usage-widgets/)** · **[Download the latest release](https://github.com/Solarity-AI/pantheon-ai-weekly-usage-widgets/releases/latest)** · [Changelog](CHANGELOG.md)
 

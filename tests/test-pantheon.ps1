@@ -40,6 +40,20 @@ function Window($name,$kind,$used) {
 function Reading($collector,$tool,$age,$windows,$errorCode) {
     [pscustomobject]@{collector=$collector;tool=$tool;observedAt=(At (-$age));receivedAt=(At (-$age));windows=$windows;errorCode=$errorCode}
 }
+$grokRegistry = @{accounts=@(@{id='grok'; label='Kronos'; provider='xai'; machines=@('station','east');
+    olympusCollectors=@{quotas='station-current'}})}
+$grokSeat = @(ConvertFrom-PantheonRegistry $grokRegistry $machines)
+$grokReadings = @(
+    Reading 'station-current' 'grok' 60 @((Window 'Week' 'weekly' 29)) $null
+    Reading 'east' 'grok' 15 @((Window 'Week' 'weekly' 34)) $null
+    Reading 'east' 'codex' 1 @((Window 'Week' 'weekly' 80)) $null
+)
+$grokRows = @(Get-PantheonRows $grokSeat $grokReadings @() $now $false)
+Check 'Kronos shows the latest Grok week across machines as one seat' ($grokRows.Count -eq 1 -and
+    $grokRows[0].name -eq 'Kronos' -and $grokRows[0].weekly -eq 34 -and $null -eq $grokRows[0].fiveHour) $grokRows.Count
+$missingGrok = Get-PantheonRows $grokSeat @() @() $now $false
+Check 'a Grok seat without a weekly reading stays unknown' ($missingGrok.stale -and $null -eq $missingGrok.weekly) $missingGrok.weekly
+
 $readings = @(
     Reading 'STATION-A' 'claude' 1800 @((Window 'Sonnet' 'weekly' 100),(Window 'Week' 'weekly' 0),(Window 'Session' 'session' 0)) $null
     Reading 'station-a' 'codex' 60 @((Window 'Week' 'weekly' 76),(Window 'Session' 'session' 33)) $null

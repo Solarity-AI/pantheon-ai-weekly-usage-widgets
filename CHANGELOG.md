@@ -4,6 +4,10 @@ Each release is listed here, newest first. The version is `$script:Version` in `
 
 ## Unreleased
 
+## 1.22.0 (2026-12-13)
+
+**Added (Windows):** Pantheon shows the weekly usage of Grok subscriptions listed in the seat registry.
+
 **Fixed (Windows):** the widget and its installer no longer fail to start when a virus scanner or temp clean-up removes the freshly compiled helper file before Windows PowerShell loads it ("Could not find file ...\Temp\...\.dll"); they compile it again, up to 3 times.
 
 ## 1.21.0 (2026-12-12)

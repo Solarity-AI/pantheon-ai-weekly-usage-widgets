@@ -3109,7 +3109,8 @@ function Add-LimitRow {
             [void]$foot.Children.Add($tt)
         }
         $d = New-TextBlock $(if ($m.reset) { $m.reset } else { '' }) 14.7 $Theme.dimB
-        $d.TextWrapping = 'NoWrap'; $d.TextTrimming = 'CharacterEllipsis'
+        # The reset line wraps to a 2nd line beside a long trend rather than lose its end ("in 1d 13h" cut to "in 1d…").
+        $d.TextWrapping = 'Wrap'; $d.TextTrimming = 'None'
         [void]$foot.Children.Add($d)
         [void]$panel.Children.Add($foot)
     }

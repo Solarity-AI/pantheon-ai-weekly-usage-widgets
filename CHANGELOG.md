@@ -4,6 +4,10 @@ Each release is listed here, newest first. The version is `$script:Version` in `
 
 ## Unreleased
 
+## 1.21.0 (2026-12-12)
+
+**Added (macOS, Linux):** the macOS menu-bar app and the GNOME extension check GitHub for a newer release every hour and install it, keeping your settings, as the Windows widget does. A copy installed before 1.21.0 gets the hourly check once its installer runs again.
+
 ## 1.20.0 (2026-12-11)
 
 **Changed (Windows):** Pantheon now checks GitHub for a newer release every hour (was once a day at 00:00) and installs it, keeping your settings.

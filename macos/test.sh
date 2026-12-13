@@ -64,5 +64,23 @@ out=$(once redirect); echo "$out" | grep -q 'redirected'; check "redirect refuse
 [ "$(grep -c '^/elsewhere' "$tmp/headers.log")" = 0 ]; check "redirect not followed" $?
 "$bin" --once --url "https://example.com/" --credentials-file "$tmp/creds.json" >/dev/null 2>&1; [ $? = 2 ]; check "test URL limited to 127.0.0.1" $?
 
+# The hourly release check (shared/widget-release-update.sh): install.sh's register step on its own and uninstall.sh,
+# in a temporary home with a fake launchctl and pkill and SOLARITY_WIDGET_UPDATE_NO_TASK=1, so no LaunchAgent or
+# running app is touched.
+eval "$(sed -n '/^register_release_check() {$/,/^}$/p' "$here/install.sh")"
+home="$tmp/home"; mkdir -p "$home" "$tmp/fakebin"
+printf '#!/bin/sh\nexit 0\n' >"$tmp/fakebin/launchctl"; cp "$tmp/fakebin/launchctl" "$tmp/fakebin/pkill"; chmod +x "$tmp/fakebin/"*
+updates="$home/Library/Application Support/Solarity/widget-updates/pantheon-usage-widget"
+out=$(HOME="$home" SOLARITY_WIDGET_UPDATE_NO_TASK=1 register_release_check)
+echo "$out" | grep -q 'Hourly release check is on' && grep -q "^version=$want$" "$updates/config" && grep -q '^installer=macos/install.sh$' "$updates/config"
+check "install.sh turns on the hourly release check ($want, macos/install.sh)" $?
+: >"$tmp/not-a-folder"
+out=$(HOME="$tmp/not-a-folder" SOLARITY_WIDGET_UPDATE_NO_TASK=1 register_release_check); rc=$?
+[ $rc = 0 ] && echo "$out" | grep -q 'could not be turned on'; check "a failing release check register is a warning, never a failed install" $?
+HOME="$home" SOLARITY_WIDGET_UPDATE_NO_TASK=1 PATH="$tmp/fakebin:$PATH" bash "$here/uninstall.sh" >/dev/null 2>&1; rc=$?
+[ $rc = 0 ] && [ ! -d "$updates" ]; check "uninstall.sh turns the hourly release check off" $?
+HOME="$home" SOLARITY_WIDGET_UPDATE_NO_TASK=1 PATH="$tmp/fakebin:$PATH" bash "$here/uninstall.sh" >/dev/null 2>&1
+check "uninstall.sh with nothing registered is no error" $?
+
 [ $fail = 0 ] && echo "${green}✅ all macOS checks passed${off}" || echo "${red}❌ some macOS checks failed${off}"
 exit $fail

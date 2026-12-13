@@ -63,6 +63,8 @@ The installer copies the widget to `%LOCALAPPDATA%\PantheonWidget`. It adds a St
 schtasks /Delete /TN "Pantheon usage widget release update" /F
 ```
 
+**macOS and Linux updates:** `macos/install.sh` (the menu-bar app) and `linux/install.sh` (the GNOME extension) also turn on an hourly release check, run by `shared/widget-release-update.sh`: a LaunchAgent on macOS, a systemd user timer (or a crontab line) on Linux, at the minute of the install. A newer release's own installer runs and keeps your settings. The log is `~/Library/Application Support/Solarity/widget-updates/pantheon-usage-widget/update.log` on macOS and `~/.local/state/solarity/widget-updates/pantheon-usage-widget/update.log` on Linux. `macos/uninstall.sh` or `linux/uninstall.sh` turns it off; to keep the widget, run `sh shared/widget-release-update.sh --unregister --widget "Pantheon usage widget"` from the repo folder. A copy installed before 1.21.0 gets the hourly check after its installer runs once more.
+
 ## Uninstall
 
 Right-click the pill → **Uninstall…**, or run:

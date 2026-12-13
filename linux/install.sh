@@ -64,3 +64,15 @@ else
   esac
   echo "${yellow}⚠ Log out and back in once: the pill then starts by itself.${off}"
 fi
+
+# The hourly release check (shared/widget-release-update.sh, the same file in every Solarity widget repo): a newer
+# GitHub release installs by itself. It never fails the install.
+root=$(cd "$here/.." && pwd)
+updater="$root/shared/widget-release-update.sh"
+log_dir="${XDG_STATE_HOME:-$HOME/.local/state}/solarity/widget-updates/pantheon-usage-widget"
+if [ -f "$updater" ] && sh "$updater" --register --widget "Pantheon usage widget" --repo Solarity-AI/pantheon-ai-weekly-usage-widgets \
+     --installer linux/install.sh --source-dir "$root" >/dev/null 2>&1; then
+  echo "${green}✅ Hourly release check is on: a newer release installs by itself (log: $log_dir/update.log).${off}"
+else
+  echo "${yellow}⚠ The hourly release check could not be turned on (see $log_dir/update.log). AI Usage itself is installed.${off}"
+fi

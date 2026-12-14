@@ -17,7 +17,7 @@ function Invoke-Child([string]$Exe, [object[]]$ArgList) { $ErrorActionPreference
 # Widget functions loaded via AST only (widget is never run)
 $tok = $null; $err = $null
 $ast = [System.Management.Automation.Language.Parser]::ParseFile($Widget, [ref]$tok, [ref]$err)
-$want = 'ConvertTo-UtcTime', 'ConvertTo-Unix', 'Get-Left', 'Format-Percent', 'Get-LevelKey', 'Format-Span', 'Get-ResetText', 'Format-LocalTime', 'Format-Rate',
+$want = 'ConvertTo-UtcTime', 'ConvertTo-Unix', 'Get-Left', 'Test-QuotaPercentDecimal', 'Format-QuotaPercent', 'Format-Percent', 'Get-LevelKey', 'Format-Span', 'Get-ResetText', 'Format-LocalTime', 'Format-Rate',
     'Get-PaceInfo', 'Get-PaceView', 'Write-AtomicText', 'Get-PillFitHeight', 'New-History', 'Read-History', 'Add-HistorySample', 'ConvertTo-HistoryJson', 'Get-ClearX', 'Write-Log',
     'Format-Number', 'Format-Share', 'Format-Points', 'Test-Snoozed', 'Get-SnoozeUntil', 'Format-SnoozeEnd', 'Get-SameWindowSamples', 'Get-DailyBudget', 'Get-ChartGeometry', 'Get-Trend', 'Get-AlertsDue', 'ConvertTo-Settings', 'Add-WindowSample', 'Get-SpendValue', 'Format-DayTime', 'Format-ResetLine', 'Format-UsedShare', 'Get-PaceSummary', 'Get-WindowLabel', 'Invoke-Alerts', 'Get-BindingLimit',
     'Read-JsonFile', 'Write-FlushedText', 'Save-CorruptCopy', 'Test-InBackoff', 'Test-CollectorBusy', 'Read-AlertsSent', 'Test-AlertSent', 'Get-ClampedPosition', 'Format-AlertAt', 'Get-IdleSessionSummary',
@@ -208,35 +208,35 @@ Check 'pace: recent rate from oldest same-window sample 2-6 h old (4 %/4 h)' ($p
 Check 'pace: forecast follows recent rate (out in 40 h)' ([Math]::Abs($p.run_out_in_h - 40) -lt 1e-6) $p.run_out_in_h
 Check 'pace: last week at this point = 45%' ($p.prev_used -eq 45) $p.prev_used
 $v = Get-PaceView $p $null $nowP
-Check 'view: title says % faster, red when running out, pill hint' ($v.title -eq 'Pace: runs out 1d 20h before the reset' -and ($v.lines -join ' ') -match 'Speed right now: 68\.00% faster than even\.' -and $v.level -eq 'red' -and $v.pill -eq 'out 1d 16h') "$($v.title) | $($v.level) | $($v.pill)"
-Check 'view: lines cover used-vs-even, speed, run-out time, budget, last week' (($v.lines -join "`n") -match 'even pace would be 50\.00% by now \(10\.00 points more than even\)' -and ($v.lines -join ' ') -match 'Speed: 1\.00%/\u2060h over the last 4h 0m' -and ($v.lines -join ' ') -match 'you run out .* \(in 1d 16h\), 1d 20h before the reset' -and ($v.lines -join ' ') -match 'at most 0\.48%/\u2060h \(about 11\.43% a day\)' -and ($v.lines -join ' ') -match 'Last week at this point: 45\.00% used \(15\.00 points less than now\)') ($v.lines -join ' || ')
+Check 'view: title says % faster, red when running out, pill hint' ($v.title -eq 'Pace: runs out 1d 20h before the reset' -and ($v.lines -join ' ') -match 'Speed right now: 68% faster than even\.' -and $v.level -eq 'red' -and $v.pill -eq 'out 1d 16h') "$($v.title) | $($v.level) | $($v.pill)"
+Check 'view: lines cover used-vs-even, speed, run-out time, budget, last week' (($v.lines -join "`n") -match 'even pace would be 50% by now \(10 points more than even\)' -and ($v.lines -join ' ') -match 'Speed: 1\.0%/\u2060h over the last 4h 0m' -and ($v.lines -join ' ') -match 'you run out .* \(in 1d 16h\), 1d 20h before the reset' -and ($v.lines -join ' ') -match 'at most 0\.5%/\u2060h \(about 11% a day\)' -and ($v.lines -join ' ') -match 'Last week at this point: 45% used \(15 points less than now\)') ($v.lines -join ' || ')
 # 1 point ahead of even and 1 point above last week read in the singular.
 $onePoint = Get-PaceInfo ([pscustomobject]@{ used = 51; window_seconds = 604800; resets_at = '2026-11-15T12:00:00Z' }) @(@{ t = $nU - 604800; u = 50; r = $rU - 604800 }) $nowP
 $onePointLines = (Get-PaceView $onePoint $null $nowP).lines -join ' '
-Check 'TC-489 the pace breakdown says 1 point, not 1 points' ($onePointLines -match '\(1\.00 point more than even\)' -and $onePointLines -match '\(1\.00 point less than now\)' -and $onePointLines -notmatch '\b1(?:\.00)? points') $onePointLines
+Check 'TC-489 the pace breakdown says 1 point, not 1 points' ($onePointLines -match '\(1 point more than even\)' -and $onePointLines -match '\(1 point less than now\)' -and $onePointLines -notmatch '\b1 points') $onePointLines
 $slow = Get-PaceInfo ([pscustomobject]@{ used = 10; window_seconds = 604800; resets_at = '2026-11-15T12:00:00Z' }) @() $nowP
 $vs = Get-PaceView $slow $null $nowP
-Check 'pace: slow user lasts until reset with ~80% left' (-not $slow.runs_out -and [Math]::Abs($slow.left_at_reset - 80) -lt 1e-6 -and $vs.title -eq 'Pace: 80.00% slower than even' -and $vs.level -eq 'green' -and $null -eq $vs.pill) "$($slow.left_at_reset) $($vs.title)"
+Check 'pace: slow user lasts until reset with ~80% left' (-not $slow.runs_out -and [Math]::Abs($slow.left_at_reset - 80) -lt 1e-6 -and $vs.title -eq 'Pace: 80% slower than even' -and $vs.level -eq 'green' -and $null -eq $vs.pill) "$($slow.left_at_reset) $($vs.title)"
 $early = Get-PaceInfo ([pscustomobject]@{ used = 3; window_seconds = 604800; resets_at = '2026-11-18T23:30:00Z' }) @() $nowP
 $fast = Get-PaceInfo ([pscustomobject]@{ used = 88; window_seconds = 604800; resets_at = '2026-11-17T12:00:00Z' }) @() $nowP
-Check 'view: >=100% faster also shows the multiplier' (((Get-PaceView $fast $null $nowP).lines -join ' ') -match 'Speed right now: \d+\.\d{2}% faster than even \(\d\.\d\u00D7\)\.') (Get-PaceView $fast $null $nowP).title
+Check 'view: >=100% faster also shows the multiplier' (((Get-PaceView $fast $null $nowP).lines -join ' ') -match 'Speed right now: \d+% faster than even \(\d\.\d\u00D7\)\.') (Get-PaceView $fast $null $nowP).title
 Check 'pace: first hour of the week -> too early to judge' ((Get-PaceView $early $null $nowP).title -eq 'Pace: too early to judge') (Get-PaceView $early $null $nowP).title
 $lim = Get-PaceInfo ([pscustomobject]@{ used = 100; window_seconds = 604800; resets_at = '2026-11-15T12:00:00Z' }) @() $nowP
 Check 'pace: limit reached view' ($lim.limited -and (Get-PaceView $lim $null $nowP).title -eq 'Limit reached') ''
 Check 'pace: past reset or missing data -> no pace' ($null -eq (Get-PaceInfo ([pscustomobject]@{ used = 5; window_seconds = 604800; resets_at = '2026-11-01T00:00:00Z' }) @() $nowP) -and $null -eq (Get-PaceInfo ([pscustomobject]@{ used = $null; window_seconds = 604800; resets_at = '2026-11-15T12:00:00Z' }) @() $nowP)) ''
 $ses = Get-PaceInfo ([pscustomobject]@{ used = 90; window_seconds = 18000; resets_at = '2026-11-12T02:00:00Z' }) @() $nowP
 $vs2 = Get-PaceView $slow $ses $nowP
-Check 'pace: 5-hour window running out in 20m is reported' ($ses.runs_out -and [Math]::Abs($ses.run_out_in_h - 1 / 3.0) -lt 1e-6 -and ($vs2.lines -join ' ') -match '5-hour window: 90\.00% used; at this speed it runs out .* \(in 20m\)') ($vs2.lines -join ' || ')
+Check 'pace: 5-hour window running out in 20m is reported' ($ses.runs_out -and [Math]::Abs($ses.run_out_in_h - 1 / 3.0) -lt 1e-6 -and ($vs2.lines -join ' ') -match '5-hour window: 90% used; at this speed it runs out .* \(in 20m\)') ($vs2.lines -join ' || ')
 
 
 # ---- card v3: pace box, reset lines, row labels
 $dotc = [string][char]0x00B7
 $sm = Get-PaceSummary $p $nowP
-Check 'pace box: running out -> "Too fast" in red, run-out time, used and week gone' ($sm.status -eq 'Too fast' -and $sm.level -eq 'red' -and $sm.text -match "^At this rate it runs out \w{3} \d\d:\d\d $dotc 60\.00% used, 50\.00% of the week gone$" -and [Math]::Abs($sm.fill - 0.6) -lt 1e-9 -and [Math]::Abs($sm.marker - 0.5) -lt 1e-9) $sm.text
+Check 'pace box: running out -> "Too fast" in red, run-out time, used and week gone' ($sm.status -eq 'Too fast' -and $sm.level -eq 'red' -and $sm.text -match "^At this rate it runs out \w{3} \d\d:\d\d $dotc 60% used, 50% of the week gone$" -and [Math]::Abs($sm.fill - 0.6) -lt 1e-9 -and [Math]::Abs($sm.marker - 0.5) -lt 1e-9) $sm.text
 $ss = Get-PaceSummary $slow $nowP
-Check 'pace box: lasting -> "On pace" and still the finish time at this rate (far off -> with the date)' ($ss.status -eq 'On pace' -and $ss.level -eq 'green' -and $ss.text -match "^At this rate it runs out \w{3} \d{1,2} \w{3}, \d\d:\d\d, after the reset $dotc 10\.00% used, 50\.00% of the week gone$") $ss.text
+Check 'pace box: lasting -> "On pace" and still the finish time at this rate (far off -> with the date)' ($ss.status -eq 'On pace' -and $ss.level -eq 'green' -and $ss.text -match "^At this rate it runs out \w{3} \d{1,2} \w{3}, \d\d:\d\d, after the reset $dotc 10% used, 50% of the week gone$") $ss.text
 $cs = Get-PaceSummary (Get-PaceInfo ([pscustomobject]@{ used = 49; window_seconds = 604800; resets_at = '2026-11-15T12:00:00Z' }) @() $nowP) $nowP
-Check 'pace box: cutting close -> finish time just after the reset (49/84 %/h -> 87.4 h)' ($cs.status -eq 'Cutting close' -and $cs.text -match "^At this rate it runs out \w{3} \d\d:\d\d, after the reset $dotc 49\.00% used, 50\.00% of the week gone$") $cs.text
+Check 'pace box: cutting close -> finish time just after the reset (49/84 %/h -> 87.4 h)' ($cs.status -eq 'Cutting close' -and $cs.text -match "^At this rate it runs out \w{3} \d\d:\d\d, after the reset $dotc 49% used, 50% of the week gone$") $cs.text
 $idle = Get-PaceInfo $wk @(@{ t = $nU - 4 * 3600; u = 60; r = $rU }) $nowP
 Check 'pace box: no use in the last hours -> lasts until the reset, no fake time' ((Get-PaceSummary $idle $nowP).text -like 'No use lately, so it lasts until the reset*') (Get-PaceSummary $idle $nowP).text
 $close = Get-PaceInfo ([pscustomobject]@{ used = 49; window_seconds = 604800; resets_at = '2026-11-15T12:00:00Z' }) @() $nowP
@@ -245,7 +245,7 @@ Check 'pace box: first hour -> "Too early to tell" (gray); limit -> "Limit reach
 Check 'pace box: no pace -> no box' ($null -eq (Get-PaceSummary $null $nowP)) ''
 # No 5-hour session running (no reset time, or it passed): the session box still shows, gray, with the share used.
 $idleS = Get-IdleSessionSummary ([pscustomobject]@{ used = 0; left = 100; window_seconds = 18000; resets_at = $null }) $nowP
-Check 'session box: no session running -> "No session" box, gray, 5-hour label' ($null -ne $idleS -and $idleS.status -eq 'No session' -and $idleS.level -eq 'gray' -and $idleS.label -eq 'Pace this 5-hour session' -and $idleS.text -like '0.00% used*next message') $(if ($idleS) { $idleS.text })
+Check 'session box: no session running -> "No session" box, gray, 5-hour label' ($null -ne $idleS -and $idleS.status -eq 'No session' -and $idleS.level -eq 'gray' -and $idleS.label -eq 'Pace this 5-hour session' -and $idleS.text -like '0% used*next message') $(if ($idleS) { $idleS.text })
 $pastS = Get-IdleSessionSummary ([pscustomobject]@{ used = 40; window_seconds = 18000; resets_at = $nowP.AddMinutes(-5).ToString('o') }) $nowP
 Check 'session box: reset already passed -> "No session" box' ($null -ne $pastS -and $pastS.status -eq 'No session') ''
 Check 'session box: a running session keeps its real pace (no idle box)' ($null -eq (Get-IdleSessionSummary ([pscustomobject]@{ used = 40; window_seconds = 18000; resets_at = $nowP.AddHours(2).ToString('o') }) $nowP) -and $null -eq (Get-IdleSessionSummary $null $nowP)) ''
@@ -255,9 +255,9 @@ Check 'pace box: weekly box is labelled for the week' ($sm.label -eq 'Pace this 
 # 5-hour session box: 2.5 h of 5 gone, 90% used -> 36 %/h, runs out in 10/36 h (16.7 min), before the reset.
 $sesP = Get-PaceInfo ([pscustomobject]@{ used = 90; window_seconds = 18000; resets_at = '2026-11-12T02:30:00Z' }) @() $nowP
 $sesS = Get-PaceSummary $sesP $nowP
-Check 'session box: "Too fast", labelled 5-hour session, run-out time, session gone' ($sesS.label -eq 'Pace this 5-hour session' -and $sesS.status -eq 'Too fast' -and $sesS.level -eq 'red' -and $sesP.runs_out -and [Math]::Abs($sesP.run_out_in_h - 10 / 36.0) -lt 1e-6 -and $sesS.text -match "^At this rate it runs out \w{3} \d\d:\d\d $dotc 90\.00% used, 50\.00% of the session gone$") "$($sesS.label) | $($sesS.text)"
+Check 'session box: "Too fast", labelled 5-hour session, run-out time, session gone' ($sesS.label -eq 'Pace this 5-hour session' -and $sesS.status -eq 'Too fast' -and $sesS.level -eq 'red' -and $sesP.runs_out -and [Math]::Abs($sesP.run_out_in_h - 10 / 36.0) -lt 1e-6 -and $sesS.text -match "^At this rate it runs out \w{3} \d\d:\d\d $dotc 90% used, 50% of the session gone$") "$($sesS.label) | $($sesS.text)"
 $sesSlow = Get-PaceSummary (Get-PaceInfo ([pscustomobject]@{ used = 20; window_seconds = 18000; resets_at = '2026-11-12T02:30:00Z' }) @() $nowP) $nowP
-Check 'session box: slow use -> "On pace" and still the finish time after the reset' ($sesSlow.status -eq 'On pace' -and $sesSlow.text -match "^At this rate it runs out \w{3} \d\d:\d\d, after the reset $dotc 20\.00% used, 50\.00% of the session gone$") $sesSlow.text
+Check 'session box: slow use -> "On pace" and still the finish time after the reset' ($sesSlow.status -eq 'On pace' -and $sesSlow.text -match "^At this rate it runs out \w{3} \d\d:\d\d, after the reset $dotc 20% used, 50% of the session gone$") $sesSlow.text
 $rl = Format-ResetLine '2026-11-15T12:00:00Z' $now
 $rlDay = ([DateTime]::SpecifyKind([DateTime]'2026-11-15T12:00:00', 'Utc')).ToLocalTime().ToString('ddd HH:mm', [Globalization.CultureInfo]::InvariantCulture)
 Check 'reset line: local day name and time, "Resets Sun 12:00 · in 3d 0h" (no break inside the span)' ($rl -eq ("Resets $rlDay $dotc in 3d" + [char]0x00A0 + '0h')) $rl
@@ -311,12 +311,12 @@ Check 'contrast ratio: white on black is 21:1' ([Math]::Abs((Get-ContrastRatio '
 # ---- limit rows: every per-model limit gets a row with its 24-hour change; nothing is cut
 $lrS = @(@{ t = $nU - 20 * 3600; u = 10; r = $rU }, @{ t = $nU - 2 * 3600; u = 15; r = $rU })
 $lr = Get-LimitRowModel "Weekly $dotc Opus" ([pscustomobject]@{ used = 21; window_seconds = 604800; resets_at = '2026-11-15T12:00:00Z' }) $lrS $nowP
-Check 'limit row: label, "21.00% used", reset line and "+11.00 pts in 20h"' ($lr.used_text -eq '21.00% used' -and $lr.level -eq 'green' -and $lr.reset -like 'Resets *' -and $lr.trend -eq ('+11.00 pts in 20h' -replace ' in 20h', (' in ' + ((Format-Span 20) -replace ' ', [char]0x00A0)))) "$($lr.used_text) | $($lr.reset) | $($lr.trend)"
-$lrFlat = Get-LimitRowModel 'x' ([pscustomobject]@{ used = 10.002; window_seconds = 604800; resets_at = '2026-11-15T12:00:00Z' }) @(@{ t = $nU - 23 * 3600; u = 10; r = $rU }) $nowP
-$lrSmall = Get-LimitRowModel 'x' ([pscustomobject]@{ used = 10.25; window_seconds = 604800; resets_at = '2026-11-15T12:00:00Z'; whole_percent = $true }) @(@{ t = $nU - 23 * 3600; u = 10; r = $rU }) $nowP
+Check 'limit row: label, "21% used", reset line and "+11 pts in 20h"' ($lr.used_text -eq '21% used' -and $lr.level -eq 'green' -and $lr.reset -like 'Resets *' -and $lr.trend -eq ('+11 pts in 20h' -replace ' in 20h', (' in ' + ((Format-Span 20) -replace ' ', [char]0x00A0)))) "$($lr.used_text) | $($lr.reset) | $($lr.trend)"
+$lrFlat = Get-LimitRowModel 'x' ([pscustomobject]@{ used = 10.2; window_seconds = 604800; resets_at = '2026-11-15T12:00:00Z' }) @(@{ t = $nU - 23 * 3600; u = 10; r = $rU }) $nowP
+$lrWhole = Get-LimitRowModel 'x' ([pscustomobject]@{ used = 99; window_seconds = 604800; resets_at = '2026-11-15T12:00:00Z'; whole_percent = $true }) @(@{ t = $nU - 23 * 3600; u = 10; r = $rU }) $nowP
 $lrSes = Get-LimitRowModel 'x' ([pscustomobject]@{ used = 50; window_seconds = 18000; resets_at = '2026-11-12T02:00:00Z' }) $lrS $nowP
 $lrNone = Get-LimitRowModel 'x' $null @() $nowP
-Check 'limit row: "no change in 24h"; 2-decimal trend; whole_percent propagated; no reading -> "no reading yet"' ($lrFlat.trend -eq 'no change in 24h' -and $lrSmall.trend -eq '+0.25 pts in 24h' -and $lrSmall.whole_percent -and $null -eq $lrSes.trend -and $lrNone.used_text -eq 'no reading yet' -and $lrNone.fraction -eq 0) "$($lrFlat.trend) | $($lrSmall.trend) | $($lrNone.used_text)"
+Check 'limit row: "no change in 24h"; 99% band shows 2 decimals and whole_percent propagates; no reading -> "no reading yet"' ($lrFlat.trend -eq 'no change in 24h' -and $lrWhole.used_text -eq '99.00% used' -and $lrWhole.whole_percent -and $null -eq $lrSes.trend -and $lrNone.used_text -eq 'no reading yet' -and $lrNone.fraction -eq 0) "$($lrFlat.trend) | $($lrWhole.used_text) | $($lrNone.used_text)"
 $six = @(1..6 | ForEach-Object { Get-LimitRowModel "Weekly $dotc Model $_" ([pscustomobject]@{ used = 10 * $_; window_seconds = 604800; resets_at = '2026-11-15T12:00:00Z' }) @() $nowP })
 Check 'limit rows: 6 per-model limits -> 6 rows, none cut' ($six.Count -eq 6 -and @($six | Where-Object { $_.used_text -like '*% used' }).Count -eq 6) $six.Count
 Check 'card: every scoped limit becomes a row (no "+N more" cut)' ($srcW -match 'foreach \(\$s in @\(\$d\.scoped\)\) \{\s+if \(\$null -eq \$s\) \{ continue \}\s+\$mSamples' -and $srcW -notmatch '\+\{0\} more') ''
@@ -328,8 +328,15 @@ $z = [pscustomobject]@{ used = 0; left = 100; window_seconds = 604800; resets_at
 Check '#338: Add-WindowSample keeps an empty week with reset 0, dedups, never matches a real reset' ((Add-WindowSample $l0 1000000 $z) -and $l0[0].r -eq 0 -and -not (Add-WindowSample $l0 1000100 $z) -and @(Get-SameWindowSamples $l0 1790000000).Count -eq 0 -and -not (Add-WindowSample $l0 2000000 ([pscustomobject]@{ used = 30; left = 70; window_seconds = 604800; resets_at = $null }))) ''
 Check 'row labels match the card: weekly / session / per-model' ((Get-WindowLabel 'weekly' $null 604800 'claude') -eq "Weekly $dotc all models" -and (Get-WindowLabel 'weekly' $null 604800 'codex') -eq 'Weekly limit' -and (Get-WindowLabel 'session' $null 18000 'claude') -eq "Current session $dotc 5 hours" -and (Get-WindowLabel 'weekly' 'Fable' 604800 'claude') -eq "Weekly $dotc Fable") ''
 Check 'row labels: Antigravity names the Gemini pool, keeps a scoped name that names its window' ((Get-WindowLabel 'weekly' $null 604800 'antigravity') -eq "Gemini $dotc week" -and (Get-WindowLabel 'session' $null 18000 'antigravity') -eq "Gemini $dotc 5 hours" -and (Get-WindowLabel 'weekly' "Claude and GPT $dotc week" 604800 'antigravity') -eq "Claude and GPT $dotc week" -and (Get-WindowLabel 'session' "Claude and GPT $dotc 5 hours" 18000 'antigravity') -eq "Claude and GPT $dotc 5 hours") ''
-Check 'used share: "<0.01%" for a trace, exactly 2 decimals otherwise' ((Format-UsedShare 0.004) -eq '<0.01%' -and (Format-UsedShare 0.3) -eq '0.30%' -and (Format-UsedShare 44.5) -eq '44.50%' -and (Format-UsedShare 99.72) -eq '99.72%' -and (Format-UsedShare 0) -eq '0.00%') (Format-UsedShare 99.72)
-Check 'percent & rate formatters: 2 decimals, edge clamps, invariant dot' ((Format-Percent 0.004) -eq '<0.01%' -and (Format-Percent 99.996) -eq '99.99%' -and (Format-Percent 99.72) -eq '99.72%' -and (Format-Percent 100) -eq '100.00%' -and (Format-Rate 0.003) -eq ('<0.01%/' + [char]0x2060 + 'h') -and (Format-Rate 2.523) -eq ('2.52%/' + [char]0x2060 + 'h')) "$(Format-Percent 99.72) $(Format-Rate 2.523)"
+Check 'shared Format-QuotaPercent: whole below 99 (98.6->98%) and at 100%, truncated 2 decimals in [99, 100)' (
+    (Format-QuotaPercent 0) -eq '0%' -and (Format-QuotaPercent 0.4) -eq '0%' -and (Format-QuotaPercent 12.5) -eq '13%' -and
+    (Format-QuotaPercent 98.6) -eq '98%' -and (Format-QuotaPercent 98.999) -eq '98%' -and (Format-QuotaPercent 99) -eq '99.00%' -and
+    (Format-QuotaPercent 99.376) -eq '99.37%' -and (Format-QuotaPercent 99.999) -eq '99.99%' -and (Format-QuotaPercent 100) -eq '100%' -and
+    (Format-QuotaPercent 99.14) -eq '99.14%' -and (Format-QuotaPercent 99.29) -eq '99.29%' -and (Format-QuotaPercent 99.57) -eq '99.57%') "$(Format-QuotaPercent 98.6) $(Format-QuotaPercent 99.376) $(Format-QuotaPercent 99.999)"
+Check 'used/left/rate formatters apply the same shared percent rule and concise rates' (
+    (Format-UsedShare 0.4) -eq '0%' -and (Format-UsedShare 12.5) -eq '13%' -and (Format-UsedShare 98.6) -eq '98%' -and (Format-UsedShare 99.376) -eq '99.37%' -and (Format-UsedShare 100) -eq '100%' -and
+    (Format-Percent 0.4) -eq '0%' -and (Format-Percent 98.999) -eq '98%' -and (Format-Percent 99) -eq '99.00%' -and (Format-Percent 99.999) -eq '99.99%' -and (Format-Percent 100) -eq '100%' -and
+    (Format-Rate 0.003) -eq ('<0.01%/' + [char]0x2060 + 'h') -and (Format-Rate 2.523) -eq ('2.5%/' + [char]0x2060 + 'h')) "$(Format-Percent 99.999) $(Format-Rate 2.523)"
 # QA-02 / 05 / 07 regressions
 $q2now = [DateTime]::SpecifyKind([DateTime]'2026-11-18T03:20:00', 'Utc')
 $q2w = [pscustomobject]@{ used = 2; window_seconds = 604800; resets_at = $q2now.AddHours(167.67).ToString('o') }
@@ -338,7 +345,7 @@ Check 'QA-02: no "run out early" alert in the first hour (speed not judged yet)'
 $q5now = [DateTime]::SpecifyKind([DateTime]'2026-11-18T15:00:00', 'Utc'); $q5r = ConvertTo-Unix ([DateTime]::SpecifyKind([DateTime]'2026-11-21T15:00:00', 'Utc'))
 $q5b = Get-DailyBudget ([pscustomobject]@{ used = 60; window_seconds = 604800; resets_at = '2026-11-21T15:00:00Z' }) @(@{ t = $q5r - 5 * 86400 + 3600; u = 20; r = $q5r }) $q5now
 Check 'QA-05: a reading from days before midnight does not count as today''s use' ($null -eq $q5b -or $q5b.used_today -lt 10) "$($q5b.used_today)"
-Check 'QA-07: 99.996% used reads "99.99%" (matches "<0.01%" left), 99.72 reads "99.72%", 100 reads "100.00%"' ((Format-UsedShare 99.996) -eq '99.99%' -and (Format-UsedShare 99.72) -eq '99.72%' -and (Format-UsedShare 100) -eq '100.00%') (Format-UsedShare 99.996)
+Check 'QA-07: 99.999% used reads "99.99%", 99.72 reads "99.72%", 100 reads "100%"' ((Format-UsedShare 99.999) -eq '99.99%' -and (Format-UsedShare 99.72) -eq '99.72%' -and (Format-UsedShare 100) -eq '100%') (Format-UsedShare 99.999)
 $wsrc = [IO.File]::ReadAllText($Widget); $usrc = [IO.File]::ReadAllText((Join-Path $Dir 'uninstall.ps1'))
 Check 'QA-03 (source check: process start options): uninstall, collector and widget never hold the install folder as working directory' ($wsrc -match "-WorkingDirectory \`$env:USERPROFILE -ArgumentList @\('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File'" -and $wsrc -match '\$psi\.WorkingDirectory = \$env:USERPROFILE' -and $wsrc -match '\[Environment\]::CurrentDirectory = \$env:USERPROFILE' -and $usrc -match '\[Environment\]::CurrentDirectory = \$env:USERPROFILE') ''
 $bo = { param($c) [pscustomobject]@{ error = [pscustomobject]@{ code = $c } } }
@@ -423,20 +430,21 @@ $rk = [long][Math]::Round($rU / 3600.0)
 $dat = { param($u, $su = $null, [bool]$stale = $false) [pscustomobject]@{ stale = $stale; weekly = [pscustomobject]@{ used = $u; window_seconds = 604800; resets_at = '2026-11-15T12:00:00Z' }; session = $(if ($null -ne $su) { [pscustomobject]@{ used = $su; window_seconds = 18000; resets_at = '2026-11-12T02:00:00Z' } } else { $null }) } }
 $sent = @{}
 $a1 = @(Get-AlertsDue (& $dat 89) $null $aset $sent 'Claude' $nowP)
-Check 'alerts: 11% left -> one alert, marks the 25% threshold' ($a1.Count -eq 1 -and $a1[0].title -eq 'Claude: 89.00% of the weekly limit used' -and (@($a1[0].keys) -join ',') -eq "w:$rk`:25") "$($a1[0].title) | $($a1[0].keys -join ',')"
+Check 'alerts: 11% left -> one alert, marks the 25% threshold' ($a1.Count -eq 1 -and $a1[0].title -eq 'Claude: 89% of the weekly limit used' -and (@($a1[0].keys) -join ',') -eq "w:$rk`:25") "$($a1[0].title) | $($a1[0].keys -join ',')"
 foreach ($k in $a1[0].keys) { $sent[$k] = 1 }
 Check 'alerts: same level again -> nothing' (@(Get-AlertsDue (& $dat 89.5) $null $aset $sent 'Claude' $nowP).Count -eq 0) ''
 $a2 = @(Get-AlertsDue (& $dat 92.45) $null $aset $sent 'Claude' $nowP)
-Check 'alerts: crossing 10% -> one more alert with 2 decimals' ($a2.Count -eq 1 -and $a2[0].title -match ': 92\.45% of the weekly limit used' -and (@($a2[0].keys) -contains "w:$rk`:10")) ($a2 | ForEach-Object { $_.title })
+Check 'alerts: crossing 10% -> one more alert as whole percent below 99' ($a2.Count -eq 1 -and $a2[0].title -match ': 92% of the weekly limit used' -and (@($a2[0].keys) -contains "w:$rk`:10")) ($a2 | ForEach-Object { $_.title })
 $a3 = @(Get-AlertsDue (& $dat 95) $null $aset @{} 'Claude' $nowP)
 Check 'alerts: first reading already below 10% -> a single alert, both thresholds marked' ($a3.Count -eq 1 -and @($a3[0].keys).Count -eq 2) ($a3[0].keys -join ',')
 $fastP = Get-PaceInfo ([pscustomobject]@{ used = 60; window_seconds = 604800; resets_at = '2026-11-15T12:00:00Z' }) @() $nowP
 $a4 = @(Get-AlertsDue (& $dat 60) $fastP $aset @{} 'Claude' $nowP)
-Check 'alerts: on track to run out early (28 h before reset) -> run-out alert' ($a4.Count -eq 1 -and $a4[0].title -eq 'Claude: on track to run out early' -and $a4[0].text -match 'about 11\.43% a day') "$($a4[0].title) | $($a4[0].text)"
+Check 'alerts: on track to run out early (28 h before reset) -> run-out alert' ($a4.Count -eq 1 -and $a4[0].title -eq 'Claude: on track to run out early' -and $a4[0].text -match 'about 11% a day') "$($a4[0].title) | $($a4[0].text)"
 $a5 = @(Get-AlertsDue (& $dat 20 92) $null $aset @{} 'Claude' $nowP)
-Check 'alerts: 5-hour window at 8% left -> alert' ($a5.Count -eq 1 -and $a5[0].title -match '5-hour limit almost used \(92\.00% used\)') ($a5 | ForEach-Object { $_.title })
-$aWhole = @(Get-AlertsDue ([pscustomobject]@{ stale = $false; weekly = [pscustomobject]@{ used = 92; window_seconds = 604800; resets_at = '2026-11-15T12:00:00Z'; whole_percent = $true }; session = $null }) $null $aset @{} 'Codex' $nowP)
-Check 'alerts: whole-percent window adds ≈ marker and provenance note' ($aWhole.Count -eq 1 -and $aWhole[0].title -like '*92.00% ≈ of the weekly limit used*' -and $aWhole[0].text -like '*Source reports whole percent.*') "$($aWhole[0].title) | $($aWhole[0].text)"
+Check 'alerts: 5-hour window at 8% left -> alert' ($a5.Count -eq 1 -and $a5[0].title -match '5-hour limit almost used \(92% used\)') ($a5 | ForEach-Object { $_.title })
+$aWholeLow = @(Get-AlertsDue ([pscustomobject]@{ stale = $false; weekly = [pscustomobject]@{ used = 92; window_seconds = 604800; resets_at = '2026-11-15T12:00:00Z'; whole_percent = $true }; session = $null }) $null $aset @{} 'Codex' $nowP)
+$aWhole99 = @(Get-AlertsDue ([pscustomobject]@{ stale = $false; weekly = [pscustomobject]@{ used = 99; window_seconds = 604800; resets_at = '2026-11-15T12:00:00Z'; whole_percent = $true }; session = $null }) $null $aset @{} 'Codex' $nowP)
+Check 'alerts: whole-percent window omits ≈ below 99 and keeps ≈ at 99.00%' ($aWholeLow.Count -eq 1 -and $aWholeLow[0].title -eq 'Codex: 92% of the weekly limit used' -and $aWholeLow[0].text -notlike '*Source reports whole percent.*' -and $aWhole99.Count -eq 1 -and $aWhole99[0].title -like '*99.00% ≈ of the weekly limit used*' -and $aWhole99[0].text -like '*Source reports whole percent.*') "$($aWholeLow[0].title) | $($aWhole99[0].title)"
 $aoff = ConvertTo-Settings ('{"alerts":false}' | ConvertFrom-Json) 60
 # #36 regression: the reported reset drifting across :30 is still the same window (no second alert)
 $datR = { param($u, $reset) [pscustomobject]@{ stale = $false; weekly = [pscustomobject]@{ used = $u; window_seconds = 604800; resets_at = $reset }; session = $null } }
@@ -476,7 +484,7 @@ Check 'budget: no reading near midnight -> none (pill falls back to the countdow
 $b2 = Get-DailyBudget ([pscustomobject]@{ used = 80; window_seconds = 604800; resets_at = $resetB.ToString('o') }) @(@{ t = $midUB - 60; u = 40; r = $rUB }) $nowB
 Check 'budget: 40% used today -> over budget' ($b2.over) "$($b2.used_today) of $($b2.budget)"
 $pvB = Get-PaceView (Get-PaceInfo $wb @() $nowB) $null $nowB $b1
-Check 'view: today line in the pace box' (($pvB.lines -join ' ') -match 'Today: 6\.00% used of a 14\.55% daily budget\.') ($pvB.lines -join ' || ')
+Check 'view: today line in the pace box' (($pvB.lines -join ' ') -match 'Today: 6% used of a 15% daily budget\.') ($pvB.lines -join ' || ')
 
 # ---- chart geometry (286 x 58, half-way through the week, 60% used, running out)
 $g = Get-ChartGeometry $wk @(@{ t = $nU - 4 * 3600; u = 56; r = $rU }) $fastP $nowP 286 58

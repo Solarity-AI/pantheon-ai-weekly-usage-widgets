@@ -4,6 +4,10 @@ Each release is listed here, newest first. The version is `$script:Version` in `
 
 ## Unreleased
 
+## 1.27.0 (2026-12-14)
+
+**Changed (Windows):** every percentage in the taskbar pill, overview, seat detail, chart, tooltips and alerts now shows as a whole number (values under 99 never round up to 99; 100 shows as `100%`) except in `[99, 100)`, which truncates to 2 decimals (such as `99.37%`). The `≈` whole-percent marker is dropped wherever only whole numbers are shown; stored readings keep 2-decimal precision and `wholePercent` flags.
+
 ## 1.26.0 (2026-12-14)
 
 **Added (Windows):** the overview ends with a new "Reset" column showing each account's redeemable on-demand weekly resets (`1` in green when available, `–` when none or unsupported by the vendor, `?` when unreadable), with expiration and source in the tooltip and seat detail view.

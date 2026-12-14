@@ -4,7 +4,7 @@
 & {
     $want = @('Get-PantheonAlerts', 'New-PantheonWindow', 'Test-PantheonFresh', 'Get-AlertsDue',
         'Test-Snoozed', 'Test-AlertSent', 'Get-Left', 'ConvertTo-UtcTime', 'ConvertTo-Unix',
-        'Get-ResetText', 'Format-Span', 'Format-LocalTime', 'Format-UsedShare')
+        'Get-ResetText', 'Format-Span', 'Format-LocalTime', 'Test-QuotaPercentDecimal', 'Format-QuotaPercent', 'Format-UsedShare')
     foreach ($file in 'pantheon-widget.ps1', 'pantheon-view.ps1', 'pantheon-alerts.ps1') {
         $ast = [Management.Automation.Language.Parser]::ParseFile((Join-Path $Dir $file), [ref]$null, [ref]$null)
         foreach ($fn in $ast.FindAll({ param($node)
@@ -19,12 +19,15 @@
     $data = @{ status = 'ok'; seats = @($alpha, $beta) }
     $sent = @{}
     $due = @(Get-PantheonAlerts $data $settings $sent $now)
-    Check 'each seat crossing a threshold at the same reset has its own alert' ($due.Count -eq 2 -and $due[0].title -like 'Alpha*75.42%*' -and $due[0].title -notlike '*≈*' -and $due[1].title -like 'Beta*94.00% ≈*' -and $due[1].text -like '*Source reports whole percent.*') ($due.title -join ', ')
+    Check 'each seat crossing a threshold at the same reset has its own alert without ≈ below 99' ($due.Count -eq 2 -and $due[0].title -like 'Alpha*75%*' -and $due[0].title -notlike '*≈*' -and $due[1].title -like 'Beta*94%*' -and $due[1].title -notlike '*≈*' -and $due[1].text -notlike '*Source reports whole percent.*') ($due.title -join ', ')
     foreach ($alert in $due) { foreach ($key in $alert.keys) { $sent[$key] = $epoch } }
     Check 'the same readings do not alert twice' (@(Get-PantheonAlerts $data $settings $sent $now).Count -eq 0) ''
-    $alpha.weekly = 90.25
+    $alpha.weekly = 99.376
     $due = @(Get-PantheonAlerts $data $settings $sent $now)
-    Check 'a second threshold alerts only for the seat that just crossed it' ($due.Count -eq 1 -and $due[0].title -like 'Alpha*90.25%*') ($due.title -join ', ')
+    Check 'a second threshold in [99, 100) cuts to 2 decimals without ≈ for precise sources' ($due.Count -eq 1 -and $due[0].title -like 'Alpha*99.37%*' -and $due[0].title -notlike '*≈*') ($due.title -join ', ')
+    $beta99 = $beta.Clone(); $beta99.weekly = 99; $beta99.weeklyWhole = $true
+    $due99 = @(Get-PantheonAlerts @{ status = 'ok'; seats = @($beta99) } $settings @{} $now)
+    Check 'a whole-percent seat at 99 keeps 99.00% ≈ and provenance note' ($due99.Count -eq 1 -and $due99[0].title -like 'Beta*99.00% ≈*' -and $due99[0].text -like '*Source reports whole percent.*') ($due99.title -join ', ')
     $alpha.lastRead = $epoch - 1801
     $beta.stale = $true
     Check 'outdated and unreadable seats never send alerts' (@(Get-PantheonAlerts $data $settings @{} $now).Count -eq 0) ''

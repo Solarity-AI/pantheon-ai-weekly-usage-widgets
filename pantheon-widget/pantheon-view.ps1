@@ -66,7 +66,8 @@ function Format-PantheonForecastLine {
     param([string]$Span, $Rate, $Forecast, [bool]$Partial)
     $pace = if ($null -eq $Rate) { '—' }
         elseif ($Rate -gt 0 -and [Math]::Round([double]$Rate, 2, [MidpointRounding]::AwayFromZero) -eq 0) { '<0.01%/h' }
-        else { ([Math]::Round([double]$Rate, 2, [MidpointRounding]::AwayFromZero)).ToString('0.00', [Globalization.CultureInfo]::InvariantCulture) + '%/h' }
+        elseif ($Rate -gt 0 -and [double]$Rate -lt 0.095) { ([Math]::Round([double]$Rate, 2, [MidpointRounding]::AwayFromZero)).ToString('0.00', [Globalization.CultureInfo]::InvariantCulture) + '%/h' }
+        else { ([Math]::Round([double]$Rate, 1, [MidpointRounding]::AwayFromZero)).ToString('0.0', [Globalization.CultureInfo]::InvariantCulture) + '%/h' }
     if ($Partial -and $null -ne $Rate) { $pace = '~' + $pace }
     $line = "$Span · $pace"
     if ($Forecast.runsOut -ne '—') { $line += ' → ' + $Forecast.runsOut }
@@ -83,7 +84,7 @@ function Get-PantheonForecast {
     $partial = $current -and $Seat.pace2hPartial
     $forecast = Get-PantheonRunout $used $short $Seat.reset $Seat.lastRead $NowUnix $partial
     $comparison = Get-PantheonRunout $used $daily $Seat.reset $Seat.lastRead $NowUnix $false
-    $wholeNote = if ($current -and $Seat.weeklyWhole) { ([string][char]0x2248) + ' ' + $script:PantheonWholeTip }
+    $wholeNote = if ($current -and $Seat.weeklyWhole -and (Test-QuotaPercentDecimal $used)) { ([string][char]0x2248) + ' ' + $script:PantheonWholeTip }
     $forecast.detail = @(
         Format-PantheonForecastLine '2 h' $short $forecast $partial
         Format-PantheonForecastLine '24 h' $daily $comparison $false
@@ -261,13 +262,13 @@ function Set-PantheonNumber {
 
 function New-PantheonPercent {
     # A share in its level colour; a zero share is the quietest value in its column, so muted, not a loud green.
-    # Sources that only report whole integers get a small muted ≈ marker and tooltip "source reports whole percent".
+    # Sources that only report whole integers get a small muted ≈ marker only when 2 decimals are displayed ([99, 100)).
     param($Used, $T, [double]$Size = 18, [bool]$WholePercent = $false)
     $level = Get-PantheonLevel $Used
     $text = if ($null -ne $Used) { Format-UsedShare $Used } else { '—' }
     if ($null -ne $Used -and [double]$Used -eq 0) { $level = 'gray' }
     $brush = Get-PantheonLevelBrush $level $T
-    if ($WholePercent -and $null -ne $Used) {
+    if ($WholePercent -and (Test-QuotaPercentDecimal $Used)) {
         $frame = Get-PantheonFrame $T.name
         $block = New-TextBlock '' $Size $brush 'Bold'
         [void]$block.Inlines.Add((New-Object Windows.Documents.Run $text))
@@ -372,22 +373,19 @@ function New-PantheonRedeemableReset {
     return $block
 }
 
-# The points of the weekly limit a seat used in the last 6 or 24 hours ("12.40%", always 2 decimals), 16 DIP bold in the
-# neutral text colour: an amount, not how full the limit is, so never a level colour. A 0.00% is muted like the other
-# quiet zeros; a span Olympus could not measure, or a row without a current reading, is a muted dash whose tooltip
-# says why, never a 0. Whole-percent sources carry a small muted ≈ and tooltip.
+# The points of the weekly limit a seat used in the last 6 or 24 hours (whole numbers except [99, 100) cut to 2 decimals),
+# 16 DIP bold in the neutral text colour: an amount, not how full the limit is, so never a level colour. A 0% is muted
+# like the other quiet zeros; a span Olympus could not measure, or a row without a current reading, is a muted dash whose
+# tooltip says why, never a 0. Whole-percent sources carry ≈ only when 2 decimals are displayed ([99, 100)).
 function New-PantheonRecentUse {
     param($Used, [string]$Note, [string]$Span, $T, [double]$Size = 16, [bool]$WholePercent = $false)
     $frame = Get-PantheonFrame $T.name
     $known = $null -ne $Used
-    $text = if ($known) {
-        $v = [Math]::Max(0.0, [double]$Used)
-        $r = [Math]::Round($v, 2, [MidpointRounding]::AwayFromZero)
-        if ($v -gt 0 -and $r -eq 0) { '<0.01%' } else { $r.ToString('0.00', $script:Inv) + '%' }
-    } else { '—' }
+    $text = if ($known) { Format-QuotaPercent $Used ([double]::PositiveInfinity) } else { '—' }
     $quiet = -not $known -or [double]$Used -eq 0
     $brush = if ($quiet) { $frame.sub } else { $frame.fg }
-    if ($known -and $WholePercent) {
+    $showWhole = $known -and $WholePercent -and (Test-QuotaPercentDecimal $Used ([double]::PositiveInfinity))
+    if ($showWhole) {
         $block = New-TextBlock '' $Size $brush 'Bold'
         [void]$block.Inlines.Add((New-Object Windows.Documents.Run $text))
         $approx = New-Object Windows.Documents.Run (([string][char]0x2009) + [char]0x2248)
@@ -398,7 +396,7 @@ function New-PantheonRecentUse {
     }
     $tip = if ($known) {
         $base = "$text of the weekly limit used in the last $Span"
-        if ($WholePercent) { "$base · $script:PantheonWholeTip" } else { $base }
+        if ($showWhole) { "$base · $script:PantheonWholeTip" } else { $base }
     } elseif ($Note) { $Note } else { "The use over the last $Span is unknown." }
     $block.ToolTip = $tip
     [Windows.Automation.AutomationProperties]::SetName($block, $tip)
@@ -757,7 +755,7 @@ function Show-PantheonDetail {
     if ($null -eq $Seat.weekly) {
         $ui.CardHero.Text = '—'
         $ui.CardHero.ToolTip = $null
-    } elseif ([bool]$Seat.weeklyWhole) {
+    } elseif ([bool]$Seat.weeklyWhole -and (Test-QuotaPercentDecimal $Seat.weekly)) {
         $frame = Get-PantheonFrame $T.name
         [void]$ui.CardHero.Inlines.Add((New-Object Windows.Documents.Run (Format-UsedShare $Seat.weekly)))
         $heroApprox = New-Object Windows.Documents.Run (([string][char]0x2009) + [char]0x2248)
@@ -937,8 +935,13 @@ function Update-PantheonView {
     $ui.CardTitle.Text = 'Pantheon'
     $ui.FooterText.Text = if ($script:Refreshing) { 'Refreshing Olympus readings…' } else { 'Readings from Olympus' }
     $selected = $rows | Where-Object { $_.id -eq $script:PantheonSelected } | Select-Object -First 1
-    if ($selected -and -not $script:Refreshing -and ($selected.weeklyWhole -or $selected.fiveHourWhole)) {
-        $ui.FooterText.Text = 'Readings from Olympus · ' + [char]0x2248 + ' source reports whole percent'
+    if ($selected -and -not $script:Refreshing) {
+        $selectedApprox = ($selected.weeklyWhole -and (Test-QuotaPercentDecimal $selected.weekly)) -or
+            ($selected.fiveHourWhole -and (Test-QuotaPercentDecimal $selected.fiveHour)) -or
+            (@($selected.scoped | Where-Object { $_ -and $_.whole_percent -and (Test-QuotaPercentDecimal $_.used) }).Count -gt 0)
+        if ($selectedApprox) {
+            $ui.FooterText.Text = 'Readings from Olympus · ' + [char]0x2248 + ' source reports whole percent'
+        }
     }
     # The seat detail keeps a centred reading area of at most 1,600 DIP; the overview fills the card's width, its
     # title, rows and footer sharing 1 left and 1 right edge.
@@ -1060,7 +1063,11 @@ function Update-PantheonView {
     # Every row, the last one too, draws the same full-width rule; the footer sits right under it, with no second
     # hairline and no empty band.
     $ui.Divider.Visibility = 'Collapsed'; $ui.FooterText.Margin = '4,10,0,4'
-    $hasWhole = @($rows | Where-Object { $_.weeklyWhole -or $_.fiveHourWhole }).Count -gt 0
+    $hasWhole = @($rows | Where-Object {
+        ($_.weeklyWhole -and ((Test-QuotaPercentDecimal $_.weekly) -or
+            ($freshIds.ContainsKey($_.id) -and ((Test-QuotaPercentDecimal $_.last6h ([double]::PositiveInfinity)) -or (Test-QuotaPercentDecimal $_.last24h ([double]::PositiveInfinity)))))) -or
+        ($_.fiveHourWhole -and (Test-QuotaPercentDecimal $_.fiveHour))
+    }).Count -gt 0
     $resetLegend = 'Reset: redeemable weekly resets (' + [char]0x2013 + ' none, ? unreadable)'
     $ui.FooterText.Text = if ($hasWhole) {
         'Readings from Olympus · ' + $resetLegend + ' · ' + [char]0x2248 + ' whole percent'
@@ -1243,7 +1250,7 @@ function Get-PantheonPillShare {
     param($Reading, [string]$Name, $Now, $NowUnix)
     $used = $Reading.weekly
     $value = if ($null -eq $used) { [string][char]0x2014 } else { Format-UsedShare $used }
-    $whole = [bool]($null -ne $used -and $Reading.weeklyWhole)
+    $whole = [bool]($Reading.weeklyWhole -and (Test-QuotaPercentDecimal $used))
     $level = Get-PantheonLevel $used
     $description = if ($null -eq $used) { "$Name weekly usage unknown" } else { "$Name $value weekly" }
     if ($whole) { $description += ", $script:PantheonWholeTip" }
@@ -1408,8 +1415,8 @@ function Update-PantheonPillVisual {
         $label.Name = 'Label'; $label.LineStackingStrategy = 'BlockLineHeight'; $label.LineHeight = $type.labelLine
         $label.RenderTransform = New-Object Windows.Media.TranslateTransform(0, -$type.labelRaise)
         # 1 share: the weekly share in its level colour (bold 13 DIP, tabular digits) over its 2.6 DIP bar in the same
-        # colour, muted when old. A pool's share leads with its short tag in the label's muted 8.6 DIP bold ("G 45.00%").
-        # A whole-percent source appends a small muted ≈ marker (tooltip says "source reports whole percent").
+        # colour, muted when old. A pool's share leads with its short tag in the label's muted 8.6 DIP bold ("G 45%").
+        # A whole-percent source appends a small muted ≈ marker only when 2 decimals are shown ([99, 100)).
         $newShare = {
             param($Share, [string]$Tag)
             $brush = Get-PantheonLevelBrush $Share.level $theme

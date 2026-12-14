@@ -405,13 +405,13 @@ $forecast = Get-PantheonForecast $sample $true $noon
 Check '2 h pace predicts a same-day Central clock and a positive 2 d 5 h lead' (
     $forecast.runsOut -eq '16:00' -and $forecast.beforeReset -eq '2 d 5 h' -and $forecast.warning) $forecast.runsOut
 Check 'both rates and the next-day forecast use the same real weekly reset' (
-    $forecast.detail -like '*2 h*5.00%/h*16:00*2 d 5 h early*24 h*1.00%/h*Tue 08:00*1 d 13 h early*') $forecast.detail
+    $forecast.detail -like '*2 h*5.0%/h*16:00*2 d 5 h early*24 h*1.0%/h*Tue 08:00*1 d 13 h early*') $forecast.detail
 Check 'redrawing the same reading 5 minutes later does not move the forecast' (
     (Get-PantheonForecast $sample $true ($noon + 300)).runsOut -eq '16:00') ''
 $sample.pace2hPartial = $true
 $short = Get-PantheonForecast $sample $true $noon
 Check 'short history marks the time, lead and hourly rate as estimates' (
-    $short.runsOut -eq '~16:00' -and $short.beforeReset -eq '~2 d 5 h' -and $short.detail -like '*~5.00%/h*Less than 2 h*') $short.detail
+    $short.runsOut -eq '~16:00' -and $short.beforeReset -eq '~2 d 5 h' -and $short.detail -like '*~5.0%/h*Less than 2 h*') $short.detail
 $sample.pace2h = 0
 Check 'a real zero from short history still marks its estimate' (
     (Get-PantheonForecast $sample $true $noon).runsOut -eq '~✅ lasts to reset') ''
@@ -430,7 +430,7 @@ Check 'a small positive lead warns even when it is under 1 h, without first roun
 $sample.pace2h = $null
 $missing = Get-PantheonForecast $sample $true $noon
 Check 'a missing short rate never borrows the known daily rate' (
-    $missing.runsOut -eq '—' -and $missing.beforeReset -eq '—' -and -not $missing.warning -and $missing.detail -like '*2 h · —*24 h*1.00%/h*') $missing.detail
+    $missing.runsOut -eq '—' -and $missing.beforeReset -eq '—' -and -not $missing.warning -and $missing.detail -like '*2 h · —*24 h*1.0%/h*') $missing.detail
 $sample.pace24h = $null
 $sample.weekly = 100
 $full = Get-PantheonForecast $sample $true $noon

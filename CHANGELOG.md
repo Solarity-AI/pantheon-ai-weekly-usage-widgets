@@ -4,6 +4,10 @@ Each release is listed here, newest first. The version is `$script:Version` in `
 
 ## Unreleased
 
+## 1.23.0 (2026-12-14)
+
+**Added (Windows):** the overview has 2 new columns after Resets, "Last 6 h" and "Last 24 h": how much of each account's weekly limit was used in the last 6 and 24 hours ("12.4%"), each Antigravity pool with its own. A span that cannot be measured yet shows a dash whose tooltip says why, never 0.
+
 ## 1.22.0 (2026-12-13)
 
 **Added (Windows):** Pantheon shows the weekly usage of Grok subscriptions listed in the seat registry.

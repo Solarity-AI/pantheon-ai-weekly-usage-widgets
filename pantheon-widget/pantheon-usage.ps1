@@ -18,6 +18,12 @@ function Get-PantheonPercent($Value) {
     return [double]$Value
 }
 
+# The points of a weekly limit used in a recent span, as Olympus sends them (1 decimal); $null when Olympus has none.
+function Get-PantheonRecentUse($Value) {
+    if ($null -eq $Value -or $Value -is [bool] -or $Value -is [string] -or $Value -isnot [ValueType] -or $Value -lt 0) { return $null }
+    return [Math]::Round([double]$Value, 1)
+}
+
 function ConvertFrom-PantheonRegistry($Registry, $Machines) {
     $tools = @{ anthropic = 'claude'; openai = 'codex'; google = 'antigravity'; xai = 'grok' }
     if ($Registry.accounts -isnot [array]) { throw 'Invalid Company Dashboard seat registry.' }
@@ -184,7 +190,7 @@ function Get-PantheonPoolReading($Readings, $Pool, $Now) {
         $weekly = Get-PantheonPercent $week.usedPercent
         $reset = ConvertTo-PantheonTimestamp $week.resetsAt
         if ($null -eq $weekly -or $week.resetPassed -or ($null -ne $reset -and $reset -le $Now)) { continue }
-        $best = @{ observed=$observed; weekly=$weekly; reset=$reset; reading=$reading
+        $best = @{ observed=$observed; weekly=$weekly; reset=$reset; reading=$reading; week=$week
             session=($windows | Where-Object kind -eq 'session' | Select-Object -First 1) }
     }
     return $best
@@ -251,7 +257,20 @@ function Get-PantheonRows($Seats, $Readings, $Previous, [long]$Now, [bool]$Unava
                         used=$used; left=(100.0 - $used); resets_at=$limit.resetsAt; window_seconds=$limit.windowSeconds}
                 }
             })
+            # How much of the weekly limit went in the last 6 and 24 hours: Olympus works it out from its history of
+            # readings, per pool. A row without a current reading has none, and neither has one Olympus could not
+            # measure (its note says why); unknown is never shown as 0.
+            $last6h = $null; $last24h = $null
+            $last6hNote = 'No current reading, so the recent use is unknown.'; $last24hNote = $last6hNote
+            if (-not $stale) {
+                $last6h = Get-PantheonRecentUse $best.week.usedLast6h
+                $last24h = Get-PantheonRecentUse $best.week.usedLast24h
+                $noValue = 'Olympus sent no value for this span.'
+                $last6hNote = if ($null -ne $last6h) { '' } elseif ($best.week.usedLast6hNote -is [string] -and $best.week.usedLast6hNote) { $best.week.usedLast6hNote } else { $noValue }
+                $last24hNote = if ($null -ne $last24h) { '' } elseif ($best.week.usedLast24hNote -is [string] -and $best.week.usedLast24hNote) { $best.week.usedLast24hNote } else { $noValue }
+            }
             [pscustomobject]@{id=$id; seatId=$seat.id; name=$name; machine=$seat.machine; weekly=$weekly;
+                last6h=$last6h; last24h=$last24h; last6hNote=$last6hNote; last24hNote=$last24hNote;
                 fiveHour=$five; reset=$reset; sessionReset=$sessionReset; lastRead=$observed;
                 stale=[bool]$stale; history=$history; scoped=$scoped}
         }

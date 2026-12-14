@@ -65,6 +65,39 @@ Check 'detail retains model-specific windows separately from pooled rows' ($rows
 Check 'provider and collector identify the seat even when two share a collector' ($rows[1].weekly -eq 76 -and $rows[3].weekly -eq 0) $rows[1].weekly
 Check 'both pools retain independent limits when Olympus omits window ids' ($rows[0].seatId -eq $rows[2].seatId -and $rows[0].fiveHour -eq 5 -and $null -eq $rows[2].fiveHour) $rows[0].id
 Check 'exactly 30 minutes is fresh, and missing usage stays null' (-not $rows[3].stale -and $rows[4].stale -and $null -eq $rows[4].weekly) $rows[3].lastRead
+# Recent use (the overview's "Last 6 h" and "Last 24 h" columns): for each weekly limit Olympus sends the points used
+# in each span, or null with a note that says why.
+function RecentWindow($name, $used, $h6, $h24, $note24) {
+    $w = Window $name 'weekly' $used
+    $w | Add-Member -NotePropertyMembers @{usedLast6h=$h6; usedLast24h=$h24; usedLast6hNote=$null; usedLast24hNote=$note24} -PassThru
+}
+$shortHistory = 'Readings for this limit start less than 24 h ago, so the use over 24 h is unknown.'
+$recentReadings = @(
+    Reading 'station-a' 'claude' 30 @((RecentWindow 'Week' 40 2.44 12.4 $null),(Window 'Session' 'session' 9)) $null
+    Reading 'station-a' 'codex' 30 @((RecentWindow 'Week' 55 0 $null $shortHistory)) $null
+    Reading 'other' 'antigravity' 30 @((RecentWindow 'Gemini · week' 24 1.5 6 $null),(RecentWindow 'Claude and GPT · week' 81 7.3 30.1 $null)) $null
+)
+$recent = @(Get-PantheonRows $seats $recentReadings @() $now $false)
+$recentAlpha = $recent | Where-Object id -eq 'alpha'
+$recentBeta = $recent | Where-Object id -eq 'beta'
+Check 'a row carries the last 6 and 24 hours of its weekly limit, to 1 decimal' (
+    $recentAlpha.last6h -eq 2.4 -and $recentAlpha.last24h -eq 12.4 -and $recentAlpha.last6hNote -eq '' -and $recentAlpha.last24hNote -eq '') "$($recentAlpha.last6h) / $($recentAlpha.last24h)"
+Check 'a true 0 stays 0, and a span Olympus could not measure stays unknown with its reason, never 0' (
+    $null -ne $recentBeta.last6h -and $recentBeta.last6h -eq 0 -and $null -eq $recentBeta.last24h -and $recentBeta.last24hNote -eq $shortHistory) "$($recentBeta.last6h) / $($recentBeta.last24h) / $($recentBeta.last24hNote)"
+$recentGemini = $recent | Where-Object id -eq 'dual:gemini'
+$recentClaude = $recent | Where-Object id -eq 'dual:claude-gpt'
+Check 'each Antigravity pool carries its own recent use' (
+    $recentGemini.last6h -eq 1.5 -and $recentGemini.last24h -eq 6 -and $recentClaude.last6h -eq 7.3 -and $recentClaude.last24h -eq 30.1) "$($recentGemini.last6h),$($recentGemini.last24h) / $($recentClaude.last6h),$($recentClaude.last24h)"
+Check 'a reading without recent use leaves both spans unknown and says so' (
+    -not $rows[1].stale -and $null -eq $rows[1].last6h -and $null -eq $rows[1].last24h -and
+    $rows[1].last6hNote -eq 'Olympus sent no value for this span.' -and $rows[1].last24hNote -eq $rows[1].last6hNote) $rows[1].last6hNote
+$recentOffline = @(Get-PantheonRows $seats @() $recent $now $true)
+Check 'a saved row has no recent use: both spans unknown with the reason' (
+    @($recentOffline | Where-Object { $null -ne $_.last6h -or $null -ne $_.last24h -or $_.last6hNote -notlike 'No current reading*' -or $_.last24hNote -notlike 'No current reading*' }).Count -eq 0 -and
+    ($recentOffline | Where-Object id -eq 'alpha').weekly -eq 40) $recentOffline.Count
+Check 'a malformed recent-use value is unknown, a large one is kept' (
+    $null -eq (Get-PantheonRecentUse 'bad') -and $null -eq (Get-PantheonRecentUse $true) -and $null -eq (Get-PantheonRecentUse (-1)) -and
+    $null -eq (Get-PantheonRecentUse $null) -and (Get-PantheonRecentUse 104.26) -eq 104.3) (Get-PantheonRecentUse 104.26)
 $oldRows = @(Get-PantheonRows $seats $readings $rows ($now + 1) $false)
 $old = $oldRows | Where-Object id -eq 'alpha'
 Check 'an older readable share retains its real age without current limits' ($old.stale -and $old.scoped.Count -eq 0 -and $old.lastRead -eq $now-1800 -and $old.weekly -eq 0) $old.lastRead

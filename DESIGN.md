@@ -37,14 +37,14 @@ taskbar, a card that opens on a click (never on hover) and closes on the next cl
 - Each section leads with its verdict (share used, *On pace*, the limit's share used), details after.
 
 Pantheon’s Windows overview and seat detail fill the monitor’s work area above the taskbar. The overview is a list of
-seats, highest weekly usage first, with 5 columns: Account, Weekly, Resets, 5-hour and Score (#505). The account column fits its
-longest name or sub-line plus 48 screen pixels; Weekly, Resets, 5-hour and Score share the rest of the card's width in 4 equal
+seats, highest weekly usage first, with 7 columns: Account, Weekly, Resets, Last 6 h, Last 24 h, 5-hour and Score. The account column fits its
+longest name or sub-line plus 48 screen pixels; the 6 value columns share the rest of the card's width in 6 equal
 columns, but never so wide that the account text and the Weekly block, or 2 adjacent value blocks, sit more than 160
 screen pixels apart; the arrow column takes the rest, its arrow at the card's right edge (`Get-PantheonColumns`). The
 columns abut (no gap between 2 adjacent columns) and the rows' rules fill the card from edge to edge, so no outer margin
 passes 48 screen pixels (about 22 on both sides: the card's padding and hairline). Each value column's values and its
 header share 1 right-aligned box (tabular digits line up by place), as wide as the wider of the 2 and centred in its
-column, so each header ends exactly on its values' right edge and the 4 blocks are spread evenly. The title row and footer share the list's edges. From a 760 DIP
+column, so each header ends exactly on its values' right edge and the 6 blocks are spread evenly. The title row and footer share the list's edges. From a 760 DIP
 card the overview grows with the screen until its rows (about 54 DIP each) fill the card's height, from 1× up to 2.4×
 (`Get-PantheonScale`), lowered only when the columns' content would not fit the width: about 1.3× on a 1536 × 960
 laptop and 2× on a 2560 × 1440 monitor. Each row is at least 52 DIP; the
@@ -54,12 +54,17 @@ under the last rule with no second hairline and no empty band. A row holds a 10 
 account name and a muted sub-line: the machine, the pace word and "read 3m ago" ("saved reading from 2h 0m ago" when
 the reading is old). Resets is the seat's weekly reset in the PC's local time, "Fri 09:51" (16 DIP semibold, neutral
 text, not a level colour; a muted dash when unknown or already passed), each pool of a shared seat with its own; it is
-said once, so the sub-line no longer repeats it. The 3 shares and the score are bold; the weekly share (19 DIP) leads
+said once, so the sub-line no longer repeats it. Last 6 h and Last 24 h say how much of the seat's weekly limit was
+used in the last 6 and 24 hours, in points of that limit with 1 decimal ("12.4%"), as Olympus works them out from its
+history of readings, each pool of a shared seat with its own. They are amounts, not how full the limit is, so they are
+16 DIP bold in the neutral text colour, never a level colour; a 0.0% is muted like the other quiet zeros. A span
+Olympus cannot measure (no reading from that long ago yet) and a row without a current reading show a muted dash whose
+tooltip says why, never a 0. The shares and the score are bold; the weekly share (19 DIP) leads
 the 5-hour share and the score (16 DIP). There is no hero block and no progress bar; the title row holds the logo dot, the title and the
 "8 seats · 9 limits" chip; the logo dot's centre sits on the rows' dot column, the title starts where the account names start, the chip ends where the rows' rules end, and the footer starts at the dot column. The seat detail keeps a centred
-reading area of at most 1,600 DIP at 1×. Below 760 DIP the weekly share sits right of the name and "Resets Fri 09:51",
-the 5-hour share and the score go on a line under it (each label wraps with its value); the sub-line breaks before
-"read 3m ago".
+reading area of at most 1,600 DIP at 1×. Below 760 DIP the weekly share sits right of the name; under it go "Resets Fri 09:51", then the last 6 and 24 hours
+together ("Last 6 h 9.4%  24 h 31.2%"), then the 5-hour share and the score (each label stays with its value); the
+sub-line breaks before "read 3m ago", and the list scrolls.
 
 - **Level colours (#457):** every share is in the level ramp: green up to 50% used, amber above 50%, orange above 75%
   and red only at 100%, when the limit is reached (`Get-PantheonLevel`, `Get-PantheonLevelBrush`); a 0% share and no
@@ -113,7 +118,7 @@ level ramp); a design pass never turns them neutral or grey, even for a "colour 
 - **Contrast:** every text colour, each pill label hue included, reaches 4.5:1 on the card and the pill in both themes
   (`tests/test-pantheon-view.ps1`).
 - **Type (DIP, before the overview’s scale):** title 20 bold; column headers 12 semibold caps, muted; account 16 bold;
-  sub-line 14.7 (14 narrow); weekly 19 bold; resets 16 semibold, neutral; 5-hour and Score 16 bold; arrow 24; footer
+  sub-line 14.7 (14 narrow); weekly 19 bold; resets 16 semibold, neutral; Last 6 h and Last 24 h 16 bold, neutral; 5-hour and Score 16 bold; arrow 24; footer
   15 muted. Pill (the System Stats pill's sizes, `Painter.Pill` in system-stats-widget's `Render.cs`): 34 DIP tall,
   8 DIP side padding; label 8.6 bold caps in the account’s hue (9.4 DIP line), weekly share 13 bold in its level colour
   (15 DIP line, 1.5 DIP into the label's line), bar 2.6 DIP; Segoe UI Variable Display, else Segoe UI.

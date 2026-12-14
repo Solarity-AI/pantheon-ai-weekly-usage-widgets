@@ -24,6 +24,13 @@ function Get-PantheonRecentUse($Value) {
     return [Math]::Round([double]$Value, 1)
 }
 
+# Keep fractional points per hour until display. A missing, negative or invalid rate is not zero use.
+function Get-PantheonRate($Value) {
+    if (-not (Test-PantheonNumber $Value) -or $Value -lt 0 -or
+        [double]::IsNaN($Value) -or [double]::IsInfinity($Value)) { return $null }
+    return [double]$Value
+}
+
 function ConvertFrom-PantheonRegistry($Registry, $Machines) {
     $tools = @{ anthropic = 'claude'; openai = 'codex'; google = 'antigravity'; xai = 'grok' }
     if ($Registry.accounts -isnot [array]) { throw 'Invalid Company Dashboard seat registry.' }
@@ -260,9 +267,13 @@ function Get-PantheonRows($Seats, $Readings, $Previous, [long]$Now, [bool]$Unava
             # How much of the weekly limit went in the last 6 and 24 hours: Olympus works it out from its history of
             # readings, per pool. A row without a current reading has none, and neither has one Olympus could not
             # measure (its note says why); unknown is never shown as 0.
+            $pace2h = $null; $pace24h = $null; $partial = $false
             $last6h = $null; $last24h = $null
             $last6hNote = 'No current reading, so the recent use is unknown.'; $last24hNote = $last6hNote
             if (-not $stale) {
+                $pace2h = Get-PantheonRate $best.week.pace2h
+                $pace24h = Get-PantheonRate $best.week.pace24h
+                $partial = $null -ne $pace2h -and $best.week.pace2hPartial -is [bool] -and $best.week.pace2hPartial
                 $last6h = Get-PantheonRecentUse $best.week.usedLast6h
                 $last24h = Get-PantheonRecentUse $best.week.usedLast24h
                 $noValue = 'Olympus sent no value for this span.'
@@ -270,6 +281,7 @@ function Get-PantheonRows($Seats, $Readings, $Previous, [long]$Now, [bool]$Unava
                 $last24hNote = if ($null -ne $last24h) { '' } elseif ($best.week.usedLast24hNote -is [string] -and $best.week.usedLast24hNote) { $best.week.usedLast24hNote } else { $noValue }
             }
             [pscustomobject]@{id=$id; seatId=$seat.id; name=$name; machine=$seat.machine; weekly=$weekly;
+                pace2h=$pace2h; pace2hPartial=$partial; pace24h=$pace24h;
                 last6h=$last6h; last24h=$last24h; last6hNote=$last6hNote; last24hNote=$last24hNote;
                 fiveHour=$five; reset=$reset; sessionReset=$sessionReset; lastRead=$observed;
                 stale=[bool]$stale; history=$history; scoped=$scoped}

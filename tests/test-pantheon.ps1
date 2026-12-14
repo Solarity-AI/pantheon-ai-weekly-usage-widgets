@@ -98,6 +98,21 @@ Check 'a saved row has no recent use: both spans unknown with the reason' (
 Check 'a malformed recent-use value is unknown, a large one is kept' (
     $null -eq (Get-PantheonRecentUse 'bad') -and $null -eq (Get-PantheonRecentUse $true) -and $null -eq (Get-PantheonRecentUse (-1)) -and
     $null -eq (Get-PantheonRecentUse $null) -and (Get-PantheonRecentUse 104.26) -eq 104.3) (Get-PantheonRecentUse 104.26)
+# The forecast uses the rate from the same weekly pool as the displayed share. Older servers send none.
+$recentReadings[2].windows[0] | Add-Member -NotePropertyMembers @{pace2h=0; pace2hPartial=$true; pace24h=$null}
+$recentReadings[2].windows[1] | Add-Member -NotePropertyMembers @{pace2h=0.0048; pace2hPartial=$false; pace24h=1.25}
+$rates = @(Get-PantheonRows $seats $recentReadings @() $now $false)
+$firstPool = $rates | Where-Object id -eq 'dual:gemini'
+$secondPool = $rates | Where-Object id -eq 'dual:claude-gpt'
+Check 'each weekly pool has its own hourly rates, including a measured zero and subdecimal use' (
+    $null -ne $firstPool.pace2h -and $firstPool.pace2h -eq 0 -and $firstPool.pace2hPartial -and $null -eq $firstPool.pace24h -and
+    $secondPool.pace2h -eq 0.0048 -and -not $secondPool.pace2hPartial -and $secondPool.pace24h -eq 1.25) $secondPool.pace2h
+$offlineRates = @(Get-PantheonRows $seats @() $rates ($now + 1) $true)
+Check 'saved rows and older servers have no hourly rates' (
+    $null -eq $recentAlpha.pace2h -and $null -eq $recentAlpha.pace24h -and
+    @($offlineRates | Where-Object { $null -ne $_.pace2h -or $null -ne $_.pace24h -or $_.pace2hPartial }).Count -eq 0) $offlineRates.Count
+Check 'bad rates never turn into a claim the limit will last' (
+    @('0', $false, -1, [double]::NaN, [double]::PositiveInfinity | Where-Object { $null -ne (Get-PantheonRate $_) }).Count -eq 0) ''
 $oldRows = @(Get-PantheonRows $seats $readings $rows ($now + 1) $false)
 $old = $oldRows | Where-Object id -eq 'alpha'
 Check 'an older readable share retains its real age without current limits' ($old.stale -and $old.scoped.Count -eq 0 -and $old.lastRead -eq $now-1800 -and $old.weekly -eq 0) $old.lastRead
@@ -355,6 +370,64 @@ try {
 }
 . (Join-Path $PSScriptRoot 'test-pantheon-alerts.ps1')
 . (Join-Path $PSScriptRoot 'test-pantheon-view.ps1')
+# Fixed instants keep these forecasts independent of the PC's time zone and the day the tests run.
+$noon = [DateTimeOffset]::Parse('2026-01-12T18:00:00Z').ToUnixTimeSeconds()
+$hour = 3600
+$sample = @{weekly=80; lastRead=$noon; reset=($noon + 57 * $hour); pace2h=5; pace2hPartial=$false; pace24h=1}
+$forecast = Get-PantheonForecast $sample $true $noon
+Check '2 h pace predicts a same-day Central clock and a positive 2 d 5 h lead' (
+    $forecast.runsOut -eq '16:00' -and $forecast.beforeReset -eq '2 d 5 h' -and $forecast.warning) $forecast.runsOut
+Check 'both rates and the next-day forecast use the same real weekly reset' (
+    $forecast.detail -like '*2 h*5.0%/h*16:00*2 d 5 h early*24 h*1.0%/h*Tue 08:00*1 d 13 h early*') $forecast.detail
+Check 'redrawing the same reading 5 minutes later does not move the forecast' (
+    (Get-PantheonForecast $sample $true ($noon + 300)).runsOut -eq '16:00') ''
+$sample.pace2hPartial = $true
+$short = Get-PantheonForecast $sample $true $noon
+Check 'short history marks the time, lead and hourly rate as estimates' (
+    $short.runsOut -eq '~16:00' -and $short.beforeReset -eq '~2 d 5 h' -and $short.detail -like '*~5.0%/h*Less than 2 h*') $short.detail
+$sample.pace2h = 0
+Check 'a real zero from short history still marks its estimate' (
+    (Get-PantheonForecast $sample $true $noon).runsOut -eq '~✅ lasts to reset') ''
+$sample.pace2hPartial = $false
+$sample.reset = $noon + 10 * $hour
+foreach ($rate in 0, 1, 2) {
+    $sample.pace2h = $rate
+    $safe = Get-PantheonForecast $sample $true $noon
+    Check "a rate of $rate lasting to or beyond reset has no warning or made-up lead" (
+        $safe.runsOut -eq '✅ lasts to reset' -and $safe.beforeReset -eq '—' -and -not $safe.warning) $safe.runsOut
+}
+$sample.pace2h = 2.001
+$soon = Get-PantheonForecast $sample $true $noon
+Check 'a small positive lead warns even when it is under 1 h, without first rounding the rate' (
+    $soon.beforeReset -eq '<1 h' -and $soon.warning -and $soon.detail -like '*24 h*✅ lasts to reset*') $soon.detail
+$sample.pace2h = $null
+$missing = Get-PantheonForecast $sample $true $noon
+Check 'a missing short rate never borrows the known daily rate' (
+    $missing.runsOut -eq '—' -and $missing.beforeReset -eq '—' -and -not $missing.warning -and $missing.detail -like '*2 h · —*24 h*1.0%/h*') $missing.detail
+$sample.pace24h = $null
+$sample.weekly = 100
+$full = Get-PantheonForecast $sample $true $noon
+Check 'already used up wins even without a rate, with no invented exhaustion time' (
+    $full.runsOut -eq 'used up' -and $full.beforeReset -eq '—' -and -not $full.warning) $full.runsOut
+Check 'an old full reading cannot claim exhaustion' ((Get-PantheonForecast $sample $false $noon).runsOut -eq '—') ''
+$sample.weekly = $null
+$sample.pace2h = 5
+Check 'missing usage does not predict a time' ((Get-PantheonForecast $sample $true $noon).runsOut -eq '—') ''
+$sample.weekly = 80
+foreach ($reset in $null, $noon, ($noon - 1)) {
+    $sample.reset = $reset
+    $unknown = Get-PantheonForecast $sample $true $noon
+    Check "no forecast with an unknown or expired reset ($reset)" (
+        $unknown.runsOut -eq '—' -and $unknown.beforeReset -eq '—' -and -not $unknown.warning) $unknown.runsOut
+}
+$spring = [DateTimeOffset]::Parse('2026-03-08T07:30:00Z').ToUnixTimeSeconds()
+$jump = Get-PantheonRunout 95 5 ($spring + 25 * $hour) $spring $spring $false
+Check 'Central daylight saving skips a clock hour, while the lead stays 24 elapsed hours' (
+    $jump.runsOut -eq '03:30' -and $jump.beforeReset -eq '1 d 0 h') $jump.runsOut
+$late = [DateTimeOffset]::Parse('2026-07-02T04:30:00Z').ToUnixTimeSeconds()
+$overnight = Get-PantheonRunout 97 3 ($late + 2 * $hour) $late $late $false
+Check 'a change of Central day adds the weekday even within a single universal day' (
+    $overnight.runsOut -eq 'Thu 00:30' -and $overnight.beforeReset -eq '0 d 1 h') $overnight.runsOut
 $failed = @($checks | Where-Object { -not $_.OK })
 foreach ($check in $failed) { Write-Host "FAIL $($check.Name): $($check.Detail)" }
 Write-Host ("PASS={0} FAIL={1}" -f ($checks.Count-$failed.Count), $failed.Count)

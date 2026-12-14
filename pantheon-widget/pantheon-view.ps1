@@ -29,6 +29,66 @@ function Format-PantheonTime {
     return [DateTimeOffset]::FromUnixTimeSeconds([long]$Seconds).LocalDateTime.ToString($Format, $script:Inv)
 }
 
+# Work from the reading's time, so a timer redraw cannot move the deadline. Compare instants before rounding:
+# reaching the limit exactly at reset lasts the week. Localize only the clock, never the elapsed hours.
+function Get-PantheonRunout {
+    param($Used, $Rate, $Reset, [long]$Read, [long]$NowUnix, [bool]$Partial)
+    $result = @{ runsOut='—'; beforeReset='—'; warning=$false }
+    if ($null -eq $Used -or ($null -ne $Reset -and $Reset -le $NowUnix)) { return $result }
+    if ($Used -ge 100) {
+        # The reading confirms exhaustion but does not say when it happened.
+        $result.runsOut = 'used up'
+        return $result
+    }
+    if ($null -eq $Reset -or $null -eq $Rate) { return $result }
+    $mark = if ($Partial) { '~' } else { '' }
+    $hoursLeft = ($Reset - $Read) / 3600.0
+    if ($Rate -eq 0 -or (100.0 - $Used) / $Rate -ge $hoursLeft) {
+        $result.runsOut = $mark + '✅ lasts to reset'
+        return $result
+    }
+    $end = $Read + (100.0 - $Used) * 3600.0 / $Rate
+    $central = [TimeZoneInfo]::FindSystemTimeZoneById('Central Standard Time')
+    $today = [TimeZoneInfo]::ConvertTime([DateTimeOffset]::FromUnixTimeSeconds($NowUnix), $central)
+    $when = [TimeZoneInfo]::ConvertTime([DateTimeOffset]::FromUnixTimeSeconds([long][Math]::Floor($end)), $central)
+    $format = if ($when.Date -eq $today.Date) { 'HH:mm' } else { 'ddd HH:mm' }
+    $result.runsOut = $mark + $when.ToString($format, [Globalization.CultureInfo]::InvariantCulture)
+    $hours = [Math]::Floor(($Reset - $end) / 3600.0)
+    $gap = if ($hours -lt 1) { '<1 h' } else { '{0} d {1} h' -f [Math]::Floor($hours / 24), ($hours % 24) }
+    $result.beforeReset = $mark + $gap
+    $result.warning = $true
+    return $result
+}
+
+function Format-PantheonForecastLine {
+    param([string]$Span, $Rate, $Forecast, [bool]$Partial)
+    $pace = if ($null -eq $Rate) { '—' }
+        elseif ($Rate -gt 0 -and $Rate -lt 0.01) { '<0.01%/h' }
+        else { ([double]$Rate).ToString('0.0#', [Globalization.CultureInfo]::InvariantCulture) + '%/h' }
+    if ($Partial -and $null -ne $Rate) { $pace = '~' + $pace }
+    $line = "$Span · $pace"
+    if ($Forecast.runsOut -ne '—') { $line += ' → ' + $Forecast.runsOut }
+    if ($Forecast.warning) { $line += ' · ' + $Forecast.beforeReset + ' early' }
+    return $line
+}
+
+function Get-PantheonForecast {
+    param($Seat, [bool]$Fresh, [long]$NowUnix)
+    $current = $Fresh -and $null -ne $Seat.weekly -and ($null -eq $Seat.reset -or $Seat.reset -gt $NowUnix)
+    $used = if ($current) { $Seat.weekly }
+    $short = if ($current) { $Seat.pace2h }
+    $daily = if ($current) { $Seat.pace24h }
+    $partial = $current -and $Seat.pace2hPartial
+    $forecast = Get-PantheonRunout $used $short $Seat.reset $Seat.lastRead $NowUnix $partial
+    $comparison = Get-PantheonRunout $used $daily $Seat.reset $Seat.lastRead $NowUnix $false
+    $forecast.detail = @(
+        Format-PantheonForecastLine '2 h' $short $forecast $partial
+        Format-PantheonForecastLine '24 h' $daily $comparison $false
+        if ($partial) { '~ Less than 2 h of readings' }
+    ) -join [Environment]::NewLine
+    return $forecast
+}
+
 function New-PantheonAction {
     # A list row passes -Square: its bottom rule then runs straight to both ends (a rounded corner bends and thins it).
     param($Content, $Theme, [switch]$Square)
@@ -264,7 +324,7 @@ function Add-PantheonScoreDetail {
     param($HostPanel, $Score, $T)
     $box = New-Object Windows.Controls.Border
     $box.CornerRadius = 8; $box.BorderThickness = '1'; $box.BorderBrush = $T.lineB; $box.Background = $T.boxBgB
-    $box.Padding = '12,8,12,10'; $box.Margin = '0,12,0,0'; $box.HorizontalAlignment = 'Left'; $box.MaxWidth = 520
+    $box.Padding = '12,8,12,10'; $box.Margin = '0,12,0,0'; $box.HorizontalAlignment = 'Left'; $box.Width = [Math]::Min(540, $script:ChartW)
     $panel = New-Object Windows.Controls.StackPanel
     $heading = New-Object Windows.Controls.WrapPanel
     $title = New-TextBlock 'Score today' 15 $T.fgB 'SemiBold'
@@ -290,18 +350,14 @@ function Add-PantheonScoreDetail {
     [void]$HostPanel.Children.Add($box)
 }
 
-# The overview's columns (DIP, before the overview's scale): the account column fits its longest name or sub-line
-# plus 48 screen pixels, then Weekly, Resets, Last 6 h, Last 24 h, 5-hour and Score in 6 equal columns spread over the rest of the card's
-# width (no 2 adjacent columns' content more than 160 screen pixels apart), then the arrow column, its arrow at the
-# card's right edge. The columns abut (no gap between 2 adjacent columns) and fill the card.
-$script:PantheonColumnNames = @('ACCOUNT', 'WEEKLY', 'RESETS', 'LAST 6 H', 'LAST 24 H', '5-HOUR', 'SCORE')
+# Each value column fits its header and its widest value. All rows use the same widths.
+$script:PantheonColumnNames = @('ACCOUNT', 'WEEKLY', 'RESETS', 'LAST 6 H', 'LAST 24 H', 'RUNS OUT', 'BEFORE RESET', '5-HOUR', 'SCORE')
 $script:PantheonNumberCount = $script:PantheonColumnNames.Count - 1
-$script:PantheonColumns = @{ account = 430; number = 160; arrow = 24 }
+$script:PantheonColumns = @{ account = 430; numbers = @(1..$script:PantheonNumberCount | ForEach-Object { 100 }); arrow = 24 }
 
-# The widths of every column, account first and arrow last.
 function Get-PantheonColumnWidths {
     param($Columns)
-    return @(@($Columns.account) + @(1..$script:PantheonNumberCount | ForEach-Object { $Columns.number }) + @($Columns.arrow))
+    return @(@($Columns.account) + $Columns.numbers + @($Columns.arrow))
 }
 
 function New-PantheonGrid {
@@ -318,36 +374,25 @@ function New-PantheonGrid {
 # number blocks, in screen pixels (#457).
 $script:PantheonMaxGap = 160
 
-# The column widths from the measured content. The account column fits its longest name or sub-line plus 48 screen
-# pixels; the 6 value columns share the rest of the available width in equal columns, each column's values 1
-# right-aligned block (its header ending on the same edge) centred in it, so the blocks are spread evenly. On a wide
-# card the number columns stop growing where 2 adjacent blocks, or the account text and the Weekly block, would sit
-# more than $script:PantheonMaxGap screen pixels apart; the arrow column takes the rest, its arrow at the card's right
-# edge. Without a finite width (measuring), each number column is its widest cell plus 16. When the card is too narrow,
-# the number columns, then the account column, give way (the sub-line then ends in an ellipsis).
+# Space the value blocks evenly. The long forecast can grow independently of the short percentages.
 function Get-PantheonColumns {
     param([double]$Identity, [double[]]$Numbers, [double]$Scale, [double]$Available, [double[]]$Headers)
-    $n = $Numbers.Count
-    if (-not $Headers) { $Headers = @(for ($i = 0; $i -lt $n; $i++) { 0.0 }) }
-    $perPixel = 1.0 / [Math]::Max(1.0, $Scale)
-    $room = 48.0 * $perPixel
+    $room = 48.0 / $Scale
     $account = [Math]::Ceiling($Identity + $room)
-    $blocks = @(for ($i = 0; $i -lt $n; $i++) { [Math]::Ceiling([Math]::Max([double]$Numbers[$i], [double]$Headers[$i])) })
-    $widest = [Math]::Ceiling(($blocks | Measure-Object -Maximum).Maximum) + 16
-    $arrow = 24
-    $number = $widest
+    $blocks = @(for ($i = 0; $i -lt $Numbers.Count; $i++) {
+        [Math]::Ceiling([Math]::Max($Numbers[$i], $Headers[$i]))
+    })
+    $content = ($blocks | Measure-Object -Sum).Sum
+    $gap = 16.0
+    $arrow = 24.0
     if (-not [double]::IsInfinity($Available)) {
-        # Centred in equal columns of width W, 2 adjacent blocks sit W - (b1 + b2) / 2 apart, and the Weekly block
-        # sits room + (W - b1) / 2 after the account text.
-        $gap = $script:PantheonMaxGap * $perPixel
-        $pair = [double]::PositiveInfinity
-        for ($i = 1; $i -lt $n; $i++) { $pair = [Math]::Min($pair, ($blocks[$i - 1] + $blocks[$i]) / 2) }
-        $cap = [Math]::Min($gap + $pair, $blocks[0] + 2 * ($gap - $room))
-        $number = [Math]::Max($widest, [Math]::Min(($Available - $account - $arrow) / $n, $cap))
-        if ($account + $n * $number + $arrow -gt $Available) { $account = [Math]::Max(200, $Available - $n * $number - $arrow) }
-        $arrow = [Math]::Max($arrow, $Available - $account - $n * $number)
+        $roomPerValue = ($Available - $account - $content - $arrow) / $blocks.Count
+        $gap = [Math]::Max($gap, [Math]::Min($roomPerValue, $script:PantheonMaxGap / $Scale))
     }
-    return @{ account = $account; number = $number; arrow = $arrow; count = $n; width = $account + $n * $number + $arrow }
+    $widths = @($blocks | ForEach-Object { $_ + $gap })
+    $used = $account + $content + $blocks.Count * $gap
+    if (-not [double]::IsInfinity($Available)) { $arrow = [Math]::Max($arrow, $Available - $used) }
+    return @{ account = $account; numbers = $widths; arrow = $arrow; width = $used + $arrow }
 }
 
 # Measure the overview's rows and header once.
@@ -466,23 +511,41 @@ function Add-PantheonRow {
     $staleNote = 'No current reading, so the recent use is unknown.'
     $last6 = Set-PantheonNumber (New-PantheonRecentUse $(if ($current) { $Seat.last6h }) $(if ($current) { $Seat.last6hNote } else { $staleNote }) '6 hours' $T) 'Last6h'
     $last24 = Set-PantheonNumber (New-PantheonRecentUse $(if ($current) { $Seat.last24h }) $(if ($current) { $Seat.last24hNote } else { $staleNote }) '24 hours' $T) 'Last24h'
+    $forecast = Get-PantheonForecast $Seat $Fresh (ConvertTo-Unix $Now)
+    $frame = Get-PantheonFrame $T.name
+    $runBrush = if ($forecast.runsOut -eq '—') { $frame.sub } else { $frame.fg }
+    $leadBrush = if ($forecast.warning) { $frame.amber } else { $frame.sub }
+    $runsOut = Set-PantheonNumber (New-TextBlock $forecast.runsOut 16 $runBrush 'SemiBold') 'RunsOut'
+    $beforeReset = Set-PantheonNumber (New-TextBlock $forecast.beforeReset 16 $leadBrush 'SemiBold') 'BeforeReset'
+    foreach ($cell in $runsOut, $beforeReset) {
+        $cell.ToolTip = $forecast.detail
+        [Windows.Automation.AutomationProperties]::SetHelpText($cell, $forecast.detail)
+    }
     $dot = New-PantheonDot $Hue.dot
     $identity = New-Object Windows.Controls.StackPanel
     $identity.Name = 'Identity'
-    [void]$identity.Children.Add($account)
     $sub = New-PantheonSubLine $Seat $summary $read $T $(if ($Narrow) { 14 } else { 14.7 }) -Narrow:$Narrow
     $sub.Margin = '0,2,0,0'
     if ($Narrow) {
-        # Too narrow for columns: the weekly share sits right of the name; under it the reset, then the last 6 and 24
-        # hours' use together ("Last 6 h 9.4%  24 h 31.2%"), then the 5-hour share and the score.
+        # Keep the share on the name line and give the metrics the full width underneath.
+        $account.TextWrapping = 'Wrap'; $account.TextTrimming = 'None'
+        $nameLine = New-Object Windows.Controls.DockPanel
+        $weekly.Margin = '6,-2,0,0'
+        [Windows.Controls.DockPanel]::SetDock($weekly, 'Right')
+        $weeklyLabel = New-TextBlock 'Weekly' 14 $T.dimB
+        $weeklyLabel.VerticalAlignment = 'Center'; $weeklyLabel.Margin = '8,0,0,0'
+        [Windows.Controls.DockPanel]::SetDock($weeklyLabel, 'Right')
+        [void]$nameLine.Children.Add($weekly); [void]$nameLine.Children.Add($weeklyLabel)
+        [void]$nameLine.Children.Add($account)
+        [void]$identity.Children.Add($nameLine)
         $metrics = New-Object Windows.Controls.WrapPanel
         $metrics.Margin = '0,3,0,1'
-        foreach ($metric in @(@('Resets', $reset, $false), @('Last 6 h', $last6, $false), @('24 h', $last24, $true), @('5-hour', $session, $false), @('Score', $score, $false))) {
+        foreach ($metric in @(@('Resets', $reset, $false), @('Score', $score, $false), @('Last 6 h', $last6, $false), @('24 h', $last24, $true), @('Runs out', $runsOut, $false), @('Before reset', $beforeReset, $false), @('5-hour', $session, $false))) {
             # Each label stays with its value when the line wraps; the last 24 hours stay beside the last 6.
             if (-not $metric[2]) {
                 $pair = New-Object Windows.Controls.StackPanel
                 # 2 px above and below: 4 px of air between the stacked lines, so they read as lines, not a paragraph.
-                $pair.Orientation = 'Horizontal'; $pair.Margin = '0,2,16,2'
+                $pair.Orientation = 'Horizontal'; $pair.Margin = '0,2,12,2'
                 [void]$metrics.Children.Add($pair)
             }
             $label = New-TextBlock $metric[0] 14 $T.dimB
@@ -494,10 +557,9 @@ function Add-PantheonRow {
         $sub.TextWrapping = 'Wrap'
         [void]$identity.Children.Add($sub)
         $body = New-Object Windows.Controls.DockPanel
-        $weekly.VerticalAlignment = 'Top'; $weekly.Margin = '12,-2,0,0'
-        [Windows.Controls.DockPanel]::SetDock($weekly, 'Right')
-        [void]$body.Children.Add($weekly); [void]$body.Children.Add($dot); [void]$body.Children.Add($identity)
+        [void]$body.Children.Add($dot); [void]$body.Children.Add($identity)
     } else {
+        [void]$identity.Children.Add($account)
         [void]$identity.Children.Add($sub)
         $who = New-Object Windows.Controls.DockPanel
         $who.Name = 'Who'
@@ -505,7 +567,7 @@ function Add-PantheonRow {
         $body = New-PantheonGrid
         Add-PantheonCell $body $who 0
         $i = 1
-        foreach ($value in $weekly, $reset, $last6, $last24, $session, $score) { Add-PantheonCell $body $value $i; $i++ }
+        foreach ($value in $weekly, $reset, $last6, $last24, $runsOut, $beforeReset, $session, $score) { Add-PantheonCell $body $value $i; $i++ }
         # The arrow sits right beside the Score column, its right edge in line with the header chip.
         $arrow = New-TextBlock '›' 24 (Get-PantheonFrame $T.name).sub
         $arrow.Name = 'Arrow'; $arrow.HorizontalAlignment = 'Right'
@@ -572,13 +634,15 @@ function Show-PantheonDetail {
     $ui.PantheonDetailScroll.VerticalScrollBarVisibility = 'Auto'
     $ui.PaceGrid.Visibility = if ($narrow) { 'Collapsed' } else { 'Visible' }
     $ui.ChartLegend.Margin = if ($narrow) { '0,23,0,0' } else { '0' }
-    $ui.ChartPanel.Margin = if ($narrow) { '0' } else { '0,16,0,0' }
+    $ui.ChartPanel.Margin = if ($narrow) { '0,0,0,16' } else { '0,16,0,0' }
     $ui.ChartLegend.HorizontalAlignment = if ($narrow) { 'Left' } else { 'Right' }
     # The card spans the monitor. Its centered reading area limits the distance between a label and its value.
     $innerWidth = [Math]::Min($ui.Card.Child.MaxWidth, $script:CardLayout.width - 46)
     $script:ChartW = if ($script:CardLayout.columns -eq 2) { [Math]::Floor(($innerWidth - 28) / 2) }
         elseif ($narrow) { $innerWidth - 12 } else { $innerWidth }
     $ui.ChartReset.Width = $script:ChartW
+    # A full line fits the reset and daily trend beside each other on the wide card.
+    $ui.Rows.Columns = 1
     $ui.Rows.MaxWidth = 650; $ui.Rows.HorizontalAlignment = 'Left'
     $ui.Rows.Width = [Math]::Min(650, $script:ChartW)
     $ui.PaceBox.MaxWidth = 540; $ui.PaceBox.HorizontalAlignment = 'Left'
@@ -598,7 +662,23 @@ function Show-PantheonDetail {
     [void]$ui.HeroLines.Children.Add((New-TextBlock $Seat.machine 17 $T.fgB 'SemiBold'))
     $stamp = if ($null -ne $Seat.lastRead) { 'Last read ' + (Format-PantheonAge $Seat.lastRead $Now) + ' · ' + (Format-PantheonTime $Seat.lastRead 'ddd HH:mm') } else { 'No reading yet' }
     [void]$ui.HeroLines.Children.Add((New-TextBlock $stamp 15 $T.dimB))
-    if ($script:PantheonScoresStatus -eq 'ok') { Add-PantheonScoreDetail $ui.HeroLines $Seat.score $T }
+    $forecast = Get-PantheonForecast $Seat $Fresh (ConvertTo-Unix $Now)
+    $caption = New-TextBlock 'Runs out · Central time' 16 $T.fgB 'SemiBold'
+    $caption.Margin = '0,12,0,4'
+    [void]$ui.HeroLines.Children.Add($caption)
+    $detail = New-TextBlock $forecast.detail 16 $T.fgB
+    $detail.Name = 'ForecastDetail'; $detail.Margin = '0,0,0,6'
+    [void]$ui.HeroLines.Children.Add($detail)
+    # Keep the forecast and its chart together on a phone. The score follows the limits there.
+    if (-not $ui.PantheonScoreHost) {
+        $ui.PantheonScoreHost = New-Object Windows.Controls.StackPanel
+        [void]$ui.RightCol.Children.Add($ui.PantheonScoreHost)
+    }
+    $ui.PantheonScoreHost.Children.Clear()
+    if ($script:PantheonScoresStatus -eq 'ok') {
+        $scoreHost = if ($narrow) { $ui.PantheonScoreHost } else { $ui.HeroLines }
+        Add-PantheonScoreDetail $scoreHost $Seat.score $T
+    }
     if ($null -eq $Seat.weekly) { return }
     $weekly = New-PantheonWindow $Seat.weekly $Seat.reset 604800
     $session = New-PantheonWindow $Seat.fiveHour $Seat.sessionReset 18000
@@ -614,14 +694,17 @@ function Show-PantheonDetail {
     if (-not $Fresh) { return }
     $pace = Get-PaceInfo $weekly $samples $Now
     $summary = Get-PaceSummary $pace $Now
+    $risk = Test-PantheonPaceRisk $summary
     if ($summary -and $narrow) {
-        $verdict = $summary.status
-        if ($pace.runs_out) { $verdict += ' · Runs out ' + (Format-DayTime $pace.run_out_at) }
-        [void]$ui.HeroLines.Children.Add((New-TextBlock $verdict 15 $T[$summary.level + 'ChipB'] 'SemiBold'))
+        $verdict = $summary.label + ' · ' + $summary.status
+        [void]$ui.HeroLines.Children.Add((New-TextBlock $verdict 15 (Get-PantheonPaceBrush $summary $T) 'SemiBold'))
     } elseif ($summary) {
-        $palette = $T.pace[$summary.level]
+        # The same amber cue as the overview for projected exhaustion. Reserve red text for a reached limit.
+        $palette = if ($risk) { $T.pace.amber } elseif ($pace.limited) { $T.pace.gray } else { $T.pace[$summary.level] }
         Set-BoxColors $ui.PaceBox $palette $ui.PaceLabel $ui.PaceText $ui.PaceStatus
-        $ui.PaceLabel.Text = $summary.label; $ui.PaceStatus.Text = $summary.status; $ui.PaceText.Text = $summary.text
+        if ($risk -or $pace.limited) { $ui.PaceStatus.Foreground = Get-PantheonPaceBrush $summary $T }
+        $ui.PaceLabel.Text = if ($pace.basis -eq 'recent') { 'Pace over ' + (Format-Span $pace.recent_span_h) } else { $summary.label }
+        $ui.PaceStatus.Text = $summary.status; $ui.PaceText.Text = $summary.text
         $ui.PaceBarHost.Visibility = 'Collapsed'
         [Windows.Controls.Grid]::SetColumnSpan($ui.PaceBox, 3); $ui.PaceBox.Visibility = 'Visible'
         if ($script:CardLayout.columns -eq 2) {
@@ -636,7 +719,7 @@ function Show-PantheonDetail {
         }
     }
     $script:ChartInput = @{ window = $weekly; samples = $samples; pace = $pace; now = $Now; theme = $T; brush = $T[$ring + 'RingB']; level = $ring }
-    $script:ChartH = if ($narrow) { 150 } elseif ($script:CardLayout.columns -eq 2) {
+    $script:ChartH = if ($narrow) { 166 } elseif ($script:CardLayout.columns -eq 2) {
         # Leave room for the card header and quota rows. The plot grows with the work area;
         # additional model limits can scroll without reducing the plot below the family minimum.
         $plotHeight = [Math]::Floor(($script:CardLayout.height - 360) * 0.6)
@@ -811,26 +894,35 @@ function Update-PantheonView {
     # Rows are at least 52 DIP and share the list's height up to 92 DIP each, so the list fills the screen.
     $rowHeight = 52
     # A row may expire between collector polls. Fresh rows always precede unknowns.
-    foreach ($seat in @($fresh) + @($rows | Where-Object { -not $freshIds.ContainsKey($_.id) })) {
+    $ordered = @($fresh) + @($rows | Where-Object { -not $freshIds.ContainsKey($_.id) })
+    foreach ($seat in $ordered) {
         $hue = $frame.hues[$hues[[string]$seat.seatId]]
         Add-PantheonRow $list $seat $T ($freshIds.ContainsKey($seat.id)) $narrow $Now $rowHeight $hue
     }
     if (-not $narrow) {
-        # The columns fill the card's width: the account column fits its content plus 48 px and the 6 value columns
-        # share the rest, so the title, the rows and the footer run from edge to edge. The list is drawn as large as
-        # the height allows, lowered (never below 1x) only when the columns' content would not fit the width; a card
-        # too narrow for them at 1x narrows the columns. The 48 px is in screen pixels: the card's zoom counts too.
+        # Start with the height-based scale, then use the measured column widths to fit the card.
         $inner = $script:CardLayout.width - 42
         $zoom = if ($script:CardLayout.zoom) { [double]$script:CardLayout.zoom } else { 1.0 }
         $measured = Measure-PantheonColumns $list
         $scale = $script:PantheonScale
-        while ($scale -gt 1.0) {
+        while ($true) {
             $natural = Get-PantheonColumns $measured.identity $measured.numbers ($scale * $zoom) ([double]::PositiveInfinity) $measured.headers
-            if (($natural.width + 12) * $scale -le $inner) { break }
+            if ($scale -le 1.0 -or ($natural.width + 12) * $scale -le $inner) { break }
             $scale = [Math]::Max(1.0, $scale - 0.02)
         }
         if ($scale -ne $script:PantheonScale) { Set-PantheonScale $scale }
-        [void](Set-PantheonColumns $measured ($scale * $zoom) ($inner / $scale - 12))
+        if ($natural.width + 12 -gt $inner) {
+            # Even at normal type size the columns need more room. Use the phone rows here too.
+            $list.Children.Clear()
+            $list.RowDefinitions.RemoveRange(2, $ordered.Count)
+            [void]$list.Children.Add($line)
+            foreach ($seat in $ordered) {
+                $hue = $frame.hues[$hues[[string]$seat.seatId]]
+                Add-PantheonRow $list $seat $T ($freshIds.ContainsKey($seat.id)) $true $Now $rowHeight $hue
+            }
+        } else {
+            [void](Set-PantheonColumns $measured ($scale * $zoom) ($inner / $scale - 12))
+        }
     }
     # Every row, the last one too, draws the same full-width rule; the footer sits right under it, with no second
     # hairline and no empty band.
@@ -915,6 +1007,7 @@ function New-PantheonRenderData {
         $scores[$id] = [pscustomobject]@{id=$id; score=$value; band=$band; weakest=$parts[$worst].key
             weakestWhy=$parts[$worst].why; computedAt=''; parts=$parts}
     }
+    $shortRates = @(3.8, 2.0, 2.5, 0.0, 0.4, $null, 0.2, 2.0, 0.4, 2.6)
     $rows = @(for ($i = 0; $i -lt $fixture.Count; $i++) {
         $name,$machine,$weekly,$session,$pace,$last6h,$last24h = $fixture[$i]
         $isPool = $name.StartsWith('Hyperion · ')
@@ -935,6 +1028,8 @@ function New-PantheonRenderData {
         $seatId = if ($isPool) { 'pool-seat' } else { "seat-$i" }
         [pscustomobject]@{id="row-$i"; seatId=$seatId; score=$scores[$seatId]
             name=$name; machine=$machine; weekly=$weekly; fiveHour=$session; stale=($null -eq $weekly)
+            pace2h=$(if ($null -ne $weekly) { $shortRates[$i] }); pace2hPartial=($i -eq 2)
+            pace24h=$(if ($null -ne $last24h) { $last24h / 24.0 })
             last6h=$last6h; last24h=$last24h
             last6hNote=$(if ($null -eq $last6h) { $noOldReading } else { '' }); last24hNote=$(if ($null -eq $last24h) { $noOldReading } else { '' })
             reset=$reset; sessionReset=($nowUnix + 7200); lastRead=$read; history=$points; pace=$pace

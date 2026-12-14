@@ -17,7 +17,7 @@ function Get-PantheonAlerts {
                 $seatSent[$key.Substring($prefix.Length)] = $Sent[$key]
             }
         }
-        $reading = @{ weekly = New-PantheonWindow $seat.weekly $seat.reset 604800 }
+        $reading = @{ weekly = New-PantheonWindow $seat.weekly $seat.reset 604800 ([bool]$seat.weeklyWhole) }
         foreach ($alert in (Get-AlertsDue $reading $null $Settings $seatSent $seat.name $Now)) {
             $alert.keys = @($alert.keys | ForEach-Object { $prefix + $_ })
             $alert

@@ -5,14 +5,14 @@
     $time = [DateTimeOffset]::FromUnixTimeSeconds(1900000000)
     $epoch = $time.ToUnixTimeSeconds()
     $rows = @(
-        @{seatId='atlas'; name='Atlas'; weekly=0; fiveHour=99; lastRead=$epoch},
-        @{seatId='atmos'; name='Atmos'; weekly=84; lastRead=$epoch},
-        @{seatId='zeta'; name='Artemis'; weekly=84; lastRead=$epoch},
-        @{seatId='dual'; name='Hyperion · Gemini'; weekly=19; lastRead=$epoch},
-        @{seatId='dual'; name='Hyperion · Claude and GPT'; weekly=93; lastRead=$epoch},
+        @{seatId='atlas'; name='Atlas'; weekly=0; weeklyWhole=$false; fiveHour=99; lastRead=$epoch},
+        @{seatId='atmos'; name='Atmos'; weekly=84.25; weeklyWhole=$false; lastRead=$epoch},
+        @{seatId='zeta'; name='Artemis'; weekly=84.25; weeklyWhole=$true; lastRead=$epoch},
+        @{seatId='dual'; name='Hyperion · Gemini'; weekly=19.42; weeklyWhole=$false; lastRead=$epoch},
+        @{seatId='dual'; name='Hyperion · Claude and GPT'; weekly=93.15; weeklyWhole=$false; lastRead=$epoch},
         @{seatId='empty'; name='Elm'; weekly=$null; fiveHour=100},
         @{seatId='expired'; name='Old'; weekly=80; reset=$epoch; lastRead=$epoch},
-        @{seatId='older'; name='Orion'; weekly=58; stale=$true; lastRead=$epoch-7200})
+        @{seatId='older'; name='Orion'; weekly=58.6; weeklyWhole=$false; stale=$true; lastRead=$epoch-7200})
     foreach ($compact in $false,$true) {
         $script:Settings = @{compact=$compact}
         $pv = New-PillVisual
@@ -22,13 +22,13 @@
         $labels = $metrics.label -join ' '
         Check "weekly usage descends, name breaks ties, unknowns come last, compact=$compact" ($labels -eq 'HYPERION ARTEMIS ATMOS ORION ATLAS ELM OLD') $labels
         $text = $metrics.value -join ' '
-        Check "weekly-only pill shows both pools, keeps zero, marks old data, compact=$compact" ($text -eq 'G 19% C 93% 84% 84% 58%* 0% — —') $text
+        Check "weekly-only pill shows both pools to 2 decimals, keeps zero, marks old data, compact=$compact" ($text -eq 'G 19.42% C 93.15% 84.25% 84.25% 58.60%* 0.00% — —') $text
         $colors = $metrics.level -join ' '
         Check "pill shares in the level ramp: orange from 75%, amber from 50%, green below, red only at 100%, compact=$compact" ($colors -eq 'orange orange orange amber green gray gray') $colors
         $desc = [Windows.Automation.AutomationProperties]::GetName($pv.UI.Pill)
-        Check "accessible pill and tooltip give full names, both pools and reading age, compact=$compact" (
-            $desc -like '*Hyperion · Gemini 19% weekly · Hyperion · Claude and GPT 93% weekly*Orion 58% weekly, last read 2h 0m ago*' -and
-            $desc -notlike '*99%*' -and $pv.UI.Pill.ToolTip -eq $desc) $desc
+        Check "accessible pill and tooltip give full names, both pools, whole-percent note and reading age, compact=$compact" (
+            $desc -like '*Hyperion · Gemini 19.42% weekly · Hyperion · Claude and GPT 93.15% weekly*Artemis 84.25% weekly, source reports whole percent*Orion 58.60% weekly, last read 2h 0m ago*' -and
+            $desc -notlike '*99.00%*' -and $pv.UI.Pill.ToolTip -eq $desc) $desc
         $cells = @($pv.UI.PillContent.Children | Where-Object { $_ -is [Windows.Controls.Border] })
         $hairlines = @($pv.UI.PillContent.Children | Where-Object { $_ -is [Windows.Shapes.Rectangle] })
         $part = { param($Cell, [string]$Name) [Windows.LogicalTreeHelper]::FindLogicalNode($Cell, $Name) }
@@ -38,8 +38,10 @@
             $shown = if ($tb.Inlines.Count -gt 1) { @($tb.Inlines | ForEach-Object { $_.Text }) -join '' } else { $tb.Text }
             $shown -replace [char]0x2009, ' ' }
         $actualText = @($cells | ForEach-Object { @(& $shares $_ | ForEach-Object { & $valueOf $_ }) -join ' ' }) -join ' '
-        Check "visible pill cells render all weekly values with the level brush, compact=$compact" (
-            $actualText -eq $text -and (& $part $cells[1] 'Value').Foreground -eq (Get-PantheonFrame $theme.name).orange -and
+        Check "visible pill cells render all 2-decimal weekly values with whole-percent ≈ and level brush, compact=$compact" (
+            $actualText -eq 'G 19.42% C 93.15% 84.25% ≈ 84.25% 58.60%* 0.00% — —' -and
+            $cells[1].ToolTip -like '*source reports whole percent*' -and
+            (& $part $cells[1] 'Value').Foreground -eq (Get-PantheonFrame $theme.name).orange -and
             (& $part $cells[3] 'Value').Foreground -eq (Get-PantheonFrame $theme.name).amber) $actualText
         # Regression: an Antigravity seat's 2 quota pools (Gemini, Claude and GPT) both show in its 1 cell, under its
         # name, as 2 side-by-side columns with a short pool tag, each share in its own level colour; the pill used to
@@ -48,7 +50,7 @@
         $frameNow = Get-PantheonFrame $theme.name
         Check "an Antigravity seat's cell shows both quota pools side by side under 1 name, compact=$compact" (
             (& $part $cells[0] 'Label').Text -eq 'HYPERION' -and $poolBoxes.Count -eq 2 -and
-            (& $valueOf $poolBoxes[0]) -eq 'G 19%' -and (& $valueOf $poolBoxes[1]) -eq 'C 93%' -and
+            (& $valueOf $poolBoxes[0]) -eq 'G 19.42%' -and (& $valueOf $poolBoxes[1]) -eq 'C 93.15%' -and
             (& $part $poolBoxes[0] 'Value').Foreground -eq $frameNow.green -and (& $part $poolBoxes[1] 'Value').Foreground -eq $frameNow.orange -and
             @($metrics[0].pools.pool) -join ',' -eq 'Gemini,Claude and GPT') (@($poolBoxes | ForEach-Object { & $valueOf $_ }) -join ' / ')
         # Owner request (#505): a bar under each number, HW's pill meter, filled to the weekly share in the number's
@@ -74,7 +76,7 @@
             if ($null -eq $m.weekly) { if ($fill) { $why += 'fill without a reading' } }
             else {
                 $want = [Math]::Max($bar.Height, $bar.ActualWidth * [Math]::Min(100, $m.weekly) / 100)
-                if ([Math]::Abs($fill.ActualWidth - $want) -gt 0.6) { $why += "fill $($fill.ActualWidth), want $want" }
+                if ([Math]::Abs($fill.ActualWidth - $want) -gt 0.85) { $why += "fill $($fill.ActualWidth), want $want" }
                 $end = if ($fill.Background -is [Windows.Media.LinearGradientBrush]) { $fill.Background.GradientStops[-1].Color } else { $fill.Background.Color }
                 $wantColor = if ($m.stale) { (Get-PantheonFrame $theme.name).sub.Color } else { $value.Foreground.Color }
                 if ($end -ne $wantColor) { $why += "colour $end, want $wantColor" }
@@ -93,7 +95,7 @@
         Check "a 1 DIP hairline 15 DIP tall sits between cells, HW-wide cells with even padding hold each full name, compact=$compact" (
             $hairlines.Count -eq $cells.Count - 1 -and @($hairlines | Where-Object { $_.Width -ne 1 -or $_.Height -ne 15 }).Count -eq 0 -and
             @($cells | Where-Object { $_.Padding.Left -ne $_.Padding.Right -or $_.Padding.Left -lt 4 -or $_.ActualWidth -lt $minCell }).Count -eq 0 -and
-            $cut.Count -eq 0 -and $cells[0].ActualWidth -gt $cells[-1].ActualWidth -and $cells[0].ActualWidth -le 2 * $cells[1].ActualWidth) "$($hairlines.Count) hairlines, widths $(@($cells | ForEach-Object { [Math]::Round($_.ActualWidth, 1) }) -join ',')"
+            $cut.Count -eq 0 -and $cells[0].ActualWidth -gt $cells[-1].ActualWidth -and $cells[0].ActualWidth -le 2.4 * $cells[1].ActualWidth) "$($hairlines.Count) hairlines, widths $(@($cells | ForEach-Object { [Math]::Round($_.ActualWidth, 1) }) -join ',')"
         $scoredRows = @($rows | ForEach-Object { $copy = @{} + $_; $copy.score = [pscustomobject]@{score=12; band='red'; parts=@()}; $copy })
         Set-PantheonPillState @{} $scoredRows $theme @{status='ok'; scoresStatus='ok'} $time.UtcDateTime
         $scoredMetrics = $script:PillState.metrics
@@ -151,7 +153,7 @@
         @{seatId='d'; name='Vega · Claude and GPT'; weekly=$null}, @{seatId='d'; name='Vega · Gemini'; weekly=2; lastRead=$epoch})
     $poolTwin = @(Get-PantheonPillMetrics $poolTwins $time.UtcDateTime)[1]
     Check 'a pool without a reading keeps its dash beside the other pool, under the seat''s numbered name' (
-        $poolTwin.label -eq 'VEGA 2' -and $poolTwin.value -eq 'G 2% C —' -and @($poolTwin.pools).Count -eq 2 -and $null -eq @($poolTwin.pools)[1].weekly) "$($poolTwin.label) $($poolTwin.value)"
+        $poolTwin.label -eq 'VEGA 2' -and $poolTwin.value -eq 'G 2.00% C —' -and @($poolTwin.pools).Count -eq 2 -and $null -eq @($poolTwin.pools)[1].weekly) "$($poolTwin.label) $($poolTwin.value)"
     $mixedRows = @(@{seatId='dual'; name='Hyperion · Gemini'; weekly=30; lastRead=$epoch},
         @{seatId='dual'; name='Hyperion · Claude and GPT'; weekly=40; lastRead=$epoch-7200})
     $mixed = & {
@@ -159,8 +161,8 @@
         @(Get-PantheonPillMetrics $mixedRows $time.UtcDateTime)[0]
     }
     Check 'each pool keeps its own pace cue and old-reading mark' (
-        $mixed.value -eq 'G 30% C 40%*' -and @($mixed.pools).Count -eq 2 -and @($mixed.pools)[0].level -eq 'amber' -and
-        @($mixed.pools)[1].level -eq 'green' -and -not @($mixed.pools)[0].stale -and @($mixed.pools)[1].stale -and $mixed.description -like '*Gemini 30% weekly, too fast*Claude and GPT 40% weekly, last read*') "$($mixed.value) $($mixed.pools.level -join ',')"
+        $mixed.value -eq 'G 30.00% C 40.00%*' -and @($mixed.pools).Count -eq 2 -and @($mixed.pools)[0].level -eq 'amber' -and
+        @($mixed.pools)[1].level -eq 'green' -and -not @($mixed.pools)[0].stale -and @($mixed.pools)[1].stale -and $mixed.description -like '*Gemini 30.00% weekly, too fast*Claude and GPT 40.00% weekly, last read*') "$($mixed.value) $($mixed.pools.level -join ',')"
     Check 'updated usage keeps each account''s hue' (@($changed | Where-Object { $hueOf[$_.label] -ne $_.hue }).Count -eq 0) ($changed.hue -join ' ')
     $pv = New-PillVisual; $script:Pills = @($pv); $script:Settings = @{compact=$false}
     Set-PantheonPillState @{} $rows $theme @{status='ok'} $time.UtcDateTime

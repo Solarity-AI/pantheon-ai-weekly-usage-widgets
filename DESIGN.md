@@ -55,7 +55,7 @@ account name and a muted sub-line: the machine, the pace word and "read 3m ago" 
 the reading is old). Resets is the seat's weekly reset in the PC's local time, "Fri 09:51" (16 DIP semibold, neutral
 text, not a level colour; a muted dash when unknown or already passed), each pool of a shared seat with its own; it is
 said once, so the sub-line no longer repeats it. Last 6 h and Last 24 h say how much of the seat's weekly limit was
-used in the last 6 and 24 hours, in points of that limit with 1 decimal ("12.4%"), as Olympus works them out from its
+used in the last 6 and 24 hours, in points of that limit with 2 decimals ("12.40%"), as Olympus works them out from its
 history of readings, each pool of a shared seat with its own. They are amounts, not how full the limit is, so they are
 16 DIP bold in the neutral text colour, never a level colour; a 0.0% is muted like the other quiet zeros. A span
 Olympus cannot measure (no reading from that long ago yet) and a row without a current reading show a muted dash whose

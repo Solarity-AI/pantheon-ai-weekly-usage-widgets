@@ -310,6 +310,68 @@ function New-PantheonReset {
     return $block
 }
 
+# Redeemable on-demand weekly resets: integer count ("1") in green bold when available, muted en-dash ("–") when
+# none (0 left or unsupported by vendor), and muted "?" when unreadable. Tooltip carries expiry and source.
+function Format-PantheonRedeemableResetDetail {
+    param($Resets)
+    $status = if ($null -ne $Resets -and $Resets.PSObject.Properties['status']) { [string]$Resets.status } else { 'unreadable' }
+    $source = if ($null -ne $Resets -and $Resets.PSObject.Properties['source'] -and $Resets.source) { [string]$Resets.source } else { 'No source reported' }
+    $count = if ($null -ne $Resets -and $Resets.PSObject.Properties['count'] -and $null -ne $Resets.count) { [int]$Resets.count } else { $null }
+    $exp = if ($null -ne $Resets -and $Resets.PSObject.Properties['expiresAt'] -and $null -ne $Resets.expiresAt) { $Resets.expiresAt } else { $null }
+    if ($status -eq 'available' -and $null -ne $count -and $count -ge 1) {
+        $noun = if ($count -eq 1) { 'reset' } else { 'resets' }
+        $line = "$count redeemable weekly $noun available"
+        if ($null -ne $exp) { $line += ' · expires ' + (Format-PantheonTime $exp 'ddd MMM d HH:mm') }
+        return "$line · Source: $source"
+    }
+    if ($status -eq 'available' -and $count -eq 0) {
+        return "No redeemable weekly resets (0 left) · Source: $source"
+    }
+    if ($status -eq 'unsupported') {
+        return "No redeemable weekly resets · Source: $source"
+    }
+    return "Redeemable resets cannot be read · Source: $source"
+}
+
+function Get-PantheonRedeemableResetParts {
+    param($Resets)
+    $status = if ($null -ne $Resets -and $Resets.PSObject.Properties['status']) { [string]$Resets.status } else { 'unreadable' }
+    $source = if ($null -ne $Resets -and $Resets.PSObject.Properties['source'] -and $Resets.source) { [string]$Resets.source } else { 'No source reported' }
+    $count = if ($null -ne $Resets -and $Resets.PSObject.Properties['count'] -and $null -ne $Resets.count) { [int]$Resets.count } else { $null }
+    $exp = if ($null -ne $Resets -and $Resets.PSObject.Properties['expiresAt'] -and $null -ne $Resets.expiresAt) { $Resets.expiresAt } else { $null }
+    if ($status -eq 'available' -and $null -ne $count -and $count -ge 1) {
+        $summary = "$count available"
+        if ($null -ne $exp) { $summary += ' · expires ' + (Format-PantheonTime $exp 'ddd MMM d HH:mm') }
+        return @{ summary = $summary; source = "Source: $source"; available = $true }
+    }
+    if ($status -eq 'available' -and $count -eq 0) {
+        return @{ summary = 'None (0 left)'; source = "Source: $source"; available = $false }
+    }
+    if ($status -eq 'unsupported') {
+        return @{ summary = 'None (not offered by vendor)'; source = "Source: $source"; available = $false }
+    }
+    return @{ summary = 'Cannot be read'; source = "Source: $source"; available = $false }
+}
+
+function New-PantheonRedeemableReset {
+    param($Resets, $T, [double]$Size = 16)
+    $frame = Get-PantheonFrame $T.name
+    $status = if ($null -ne $Resets -and $Resets.PSObject.Properties['status']) { [string]$Resets.status } else { 'unreadable' }
+    $count = if ($null -ne $Resets -and $Resets.PSObject.Properties['count'] -and $null -ne $Resets.count) { [int]$Resets.count } else { $null }
+    $tip = Format-PantheonRedeemableResetDetail $Resets
+    if ($status -eq 'available' -and $null -ne $count -and $count -ge 1) {
+        $block = New-TextBlock ([string]$count) $Size $frame.green 'Bold'
+    } elseif (($status -eq 'available' -and $count -eq 0) -or $status -eq 'unsupported') {
+        $block = New-TextBlock ([string][char]0x2013) $Size $frame.sub 'Bold'
+    } else {
+        $block = New-TextBlock '?' $Size $frame.sub 'Bold'
+    }
+    $block.ToolTip = $tip
+    [Windows.Automation.AutomationProperties]::SetName($block, $tip)
+    [Windows.Automation.AutomationProperties]::SetHelpText($block, $tip)
+    return $block
+}
+
 # The points of the weekly limit a seat used in the last 6 or 24 hours ("12.40%", always 2 decimals), 16 DIP bold in the
 # neutral text colour: an amount, not how full the limit is, so never a level colour. A 0.00% is muted like the other
 # quiet zeros; a span Olympus could not measure, or a row without a current reading, is a muted dash whose tooltip
@@ -383,7 +445,7 @@ function Add-PantheonScoreDetail {
 }
 
 # Each value column fits its header and its widest value. All rows use the same widths.
-$script:PantheonColumnNames = @('ACCOUNT', 'WEEKLY', 'RESETS', 'LAST 6 H', 'LAST 24 H', 'RUNS OUT', 'BEFORE RESET', '5-HOUR', 'SCORE')
+$script:PantheonColumnNames = @('ACCOUNT', 'WEEKLY', 'RESETS', 'LAST 6 H', 'LAST 24 H', 'RUNS OUT', 'BEFORE RESET', '5-HOUR', 'SCORE', 'RESET')
 $script:PantheonNumberCount = $script:PantheonColumnNames.Count - 1
 $script:PantheonColumns = @{ account = 430; numbers = @(1..$script:PantheonNumberCount | ForEach-Object { 100 }); arrow = 24 }
 
@@ -535,6 +597,7 @@ function Add-PantheonRow {
     $weekly = Set-PantheonNumber (New-PantheonPercent $Seat.weekly $T 19 $weeklyWhole) 'Weekly'
     $session = Set-PantheonNumber (New-PantheonPercent $Seat.fiveHour $T 16 $fiveWhole) 'Session'
     $score = Set-PantheonNumber (New-PantheonScore $Seat.score $T 16) 'Score'
+    $redeemableReset = Set-PantheonNumber (New-PantheonRedeemableReset $Seat.redeemableResets $T 16) 'RedeemableReset'
     $read = 'read ' + (Format-PantheonAge $Seat.lastRead $Now)
     if ($null -eq $Seat.lastRead) { $read = 'no reading yet' }
     elseif (-not $Fresh -and $null -ne $Seat.weekly) { $read = 'saved reading from ' + (Format-PantheonAge $Seat.lastRead $Now) }
@@ -574,7 +637,7 @@ function Add-PantheonRow {
         [void]$identity.Children.Add($nameLine)
         $metrics = New-Object Windows.Controls.WrapPanel
         $metrics.Margin = '0,3,0,1'
-        foreach ($metric in @(@('Resets', $reset, $false), @('Score', $score, $false), @('Last 6 h', $last6, $false), @('24 h', $last24, $true), @('Runs out', $runsOut, $false), @('Before reset', $beforeReset, $false), @('5-hour', $session, $false))) {
+        foreach ($metric in @(@('Resets', $reset, $false), @('Score', $score, $false), @('Last 6 h', $last6, $false), @('24 h', $last24, $true), @('Runs out', $runsOut, $false), @('Before reset', $beforeReset, $false), @('5-hour', $session, $false), @('Reset', $redeemableReset, $false))) {
             # Each label stays with its value when the line wraps; the last 24 hours stay beside the last 6.
             if (-not $metric[2]) {
                 $pair = New-Object Windows.Controls.StackPanel
@@ -601,8 +664,8 @@ function Add-PantheonRow {
         $body = New-PantheonGrid
         Add-PantheonCell $body $who 0
         $i = 1
-        foreach ($value in $weekly, $reset, $last6, $last24, $runsOut, $beforeReset, $session, $score) { Add-PantheonCell $body $value $i; $i++ }
-        # The arrow sits right beside the Score column, its right edge in line with the header chip.
+        foreach ($value in $weekly, $reset, $last6, $last24, $runsOut, $beforeReset, $session, $score, $redeemableReset) { Add-PantheonCell $body $value $i; $i++ }
+        # The arrow sits right beside the Reset column, its right edge in line with the header chip.
         $arrow = New-TextBlock '›' 24 (Get-PantheonFrame $T.name).sub
         $arrow.Name = 'Arrow'; $arrow.HorizontalAlignment = 'Right'
         Add-PantheonCell $body $arrow $i
@@ -717,8 +780,25 @@ function Show-PantheonDetail {
     $caption.Margin = '0,12,0,4'
     [void]$ui.HeroLines.Children.Add($caption)
     $detail = New-TextBlock $forecast.detail 16 $T.fgB
-    $detail.Name = 'ForecastDetail'; $detail.Margin = '0,0,0,6'
+    $detail.Name = 'ForecastDetail'; $detail.Margin = '0,0,0,4'
     [void]$ui.HeroLines.Children.Add($detail)
+    $rrParts = Get-PantheonRedeemableResetParts $Seat.redeemableResets
+    $rrColW = [Math]::Min(540, $script:ChartW)
+    $rrPanel = New-Object Windows.Controls.StackPanel
+    $rrPanel.HorizontalAlignment = 'Left'; $rrPanel.MaxWidth = $rrColW
+    $rrPanel.Margin = if ($narrow) { '0,4,0,10' } else { '0,2,0,4' }
+    $rrHead = New-TextBlock '' 14.7 $T.fgB
+    $rrHead.TextWrapping = 'Wrap'; $rrHead.MaxWidth = $rrColW
+    $rrLabelRun = New-Object Windows.Documents.Run 'Redeemable reset: '
+    $rrLabelRun.FontWeight = 'SemiBold'
+    $rrValRun = New-Object Windows.Documents.Run $rrParts.summary
+    if ($rrParts.available) { $rrValRun.Foreground = (Get-PantheonFrame $T.name).green; $rrValRun.FontWeight = 'Bold' }
+    [void]$rrHead.Inlines.Add($rrLabelRun); [void]$rrHead.Inlines.Add($rrValRun)
+    [void]$rrPanel.Children.Add($rrHead)
+    $resetDetail = New-TextBlock $rrParts.source 13.5 $T.dimB
+    $resetDetail.Name = 'RedeemableResetDetail'; $resetDetail.MaxWidth = $rrColW; $resetDetail.Margin = '0,1,0,0'
+    [void]$rrPanel.Children.Add($resetDetail)
+    [void]$ui.HeroLines.Children.Add($rrPanel)
     # Keep the forecast and its chart together on a phone. The score follows the limits there.
     if (-not $ui.PantheonScoreHost) {
         $ui.PantheonScoreHost = New-Object Windows.Controls.StackPanel
@@ -981,10 +1061,11 @@ function Update-PantheonView {
     # hairline and no empty band.
     $ui.Divider.Visibility = 'Collapsed'; $ui.FooterText.Margin = '4,10,0,4'
     $hasWhole = @($rows | Where-Object { $_.weeklyWhole -or $_.fiveHourWhole }).Count -gt 0
+    $resetLegend = 'Reset: redeemable weekly resets (' + [char]0x2013 + ' none, ? unreadable)'
     $ui.FooterText.Text = if ($hasWhole) {
-        'Readings from Olympus · select a seat for its limits and usage history · ' + [char]0x2248 + ' source reports whole percent'
+        'Readings from Olympus · ' + $resetLegend + ' · ' + [char]0x2248 + ' whole percent'
     } else {
-        'Readings from Olympus · select a seat for its limits and usage history'
+        'Readings from Olympus · ' + $resetLegend
     }
 }
 
@@ -1084,13 +1165,24 @@ function New-PantheonRenderData {
             }
         })
         $seatId = if ($isPool) { 'pool-seat' } else { "seat-$i" }
+        $rr = if ($i -eq 6) {
+            [pscustomobject]@{ status='available'; count=1; expiresAt=($nowUnix + 12 * 86400); source='Codex wham/rate-limit-reset-credits' }
+        } elseif ($i -eq 5) {
+            [pscustomobject]@{ status='unreadable'; count=$null; expiresAt=$null; source='macOS ClaudeUsageWidget does not query cedar_ember' }
+        } elseif ($isPool) {
+            [pscustomobject]@{ status='unsupported'; count=0; expiresAt=$null; source='Google Antigravity has no redeemable weekly resets' }
+        } elseif ($i -eq 9) {
+            [pscustomobject]@{ status='unsupported'; count=0; expiresAt=$null; source='xAI Grok has no redeemable weekly resets' }
+        } else {
+            [pscustomobject]@{ status='available'; count=0; expiresAt=$null; source='Claude api/oauth/usage (cedar_ember)' }
+        }
         [pscustomobject]@{id="row-$i"; seatId=$seatId; score=$scores[$seatId]
             name=$name; machine=$machine; weekly=$weekly; weeklyWhole=[bool]$whole; fiveHour=$session; fiveHourWhole=[bool]$whole; stale=($null -eq $weekly)
             pace2h=$(if ($null -ne $weekly) { $shortRates[$i] }); pace2hPartial=($i -eq 2)
             pace24h=$(if ($null -ne $last24h) { $last24h / 24.0 })
             last6h=$last6h; last24h=$last24h
             last6hNote=$(if ($null -eq $last6h) { $noOldReading } else { '' }); last24hNote=$(if ($null -eq $last24h) { $noOldReading } else { '' })
-            reset=$reset; sessionReset=($nowUnix + 7200); lastRead=$read; history=$points; pace=$pace
+            reset=$reset; sessionReset=($nowUnix + 7200); lastRead=$read; history=$points; pace=$pace; redeemableResets=$rr
             scoped=@(if ($i -eq 0) { New-PantheonWindow 36.45 $reset 604800 $false | ForEach-Object { $_.name='Opus'; $_ } })}
     })
     if ($Kind -eq 'details') { $script:PantheonSelected = 'row-0' }

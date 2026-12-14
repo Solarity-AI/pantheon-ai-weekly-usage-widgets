@@ -44,6 +44,39 @@ function Get-PantheonRate($Value) {
     return [double]$Value
 }
 
+# Parse redeemable on-demand weekly resets from an Olympus reading (or tool-aware fallback when absent).
+function ConvertFrom-PantheonRedeemableResets($Reading, [string]$Tool) {
+    if ($null -ne $Reading -and $Reading.PSObject.Properties['redeemableResets'] -and $null -ne $Reading.redeemableResets) {
+        $raw = $Reading.redeemableResets
+        $status = [string]$raw.status
+        $source = if ($raw.PSObject.Properties['source'] -and $raw.source -is [string] -and $raw.source.Trim()) { [string]$raw.source.Trim() } else { '' }
+        if ($status -in 'available','unsupported','unreadable' -and $source) {
+            $count = $null
+            if ($status -eq 'available') {
+                if ((Test-PantheonNumber $raw.count) -and $raw.count -ge 0 -and $raw.count -eq [Math]::Round($raw.count)) {
+                    $count = [int]$raw.count
+                }
+            } elseif ($status -eq 'unsupported') {
+                $count = 0
+            }
+            if ($status -ne 'available' -or $null -ne $count) {
+                $exp = $null
+                if ($raw.PSObject.Properties['expiresAt'] -and $null -ne $raw.expiresAt) {
+                    $exp = if (Test-PantheonNumber $raw.expiresAt) { [long]$raw.expiresAt } else { ConvertTo-PantheonTimestamp $raw.expiresAt }
+                }
+                return [pscustomobject]@{ status=$status; count=$count; expiresAt=$exp; source=$source }
+            }
+        }
+    }
+    if ($Tool -eq 'antigravity') {
+        return [pscustomobject]@{ status='unsupported'; count=0; expiresAt=$null; source='Google Antigravity has no redeemable weekly resets' }
+    }
+    if ($Tool -eq 'grok') {
+        return [pscustomobject]@{ status='unsupported'; count=0; expiresAt=$null; source='xAI Grok has no redeemable weekly resets' }
+    }
+    return [pscustomobject]@{ status='unreadable'; count=$null; expiresAt=$null; source='Olympus did not report redeemable resets' }
+}
+
 function ConvertFrom-PantheonRegistry($Registry, $Machines) {
     $tools = @{ anthropic = 'claude'; openai = 'codex'; google = 'antigravity'; xai = 'grok' }
     if ($Registry.accounts -isnot [array]) { throw 'Invalid Company Dashboard seat registry.' }
@@ -300,11 +333,15 @@ function Get-PantheonRows($Seats, $Readings, $Previous, [long]$Now, [bool]$Unava
                 $last6hNote = if ($null -ne $last6h) { '' } elseif ($best.week.usedLast6hNote -is [string] -and $best.week.usedLast6hNote) { $best.week.usedLast6hNote } else { $noValue }
                 $last24hNote = if ($null -ne $last24h) { '' } elseif ($best.week.usedLast24hNote -is [string] -and $best.week.usedLast24hNote) { $best.week.usedLast24hNote } else { $noValue }
             }
+            $redeemableResets = if ($useLive) { ConvertFrom-PantheonRedeemableResets $best.reading $seat.tool }
+                elseif ($old -and $old.PSObject.Properties['redeemableResets'] -and $null -ne $old.redeemableResets) { $old.redeemableResets }
+                else { ConvertFrom-PantheonRedeemableResets $null $seat.tool }
             [pscustomobject]@{id=$id; seatId=$seat.id; name=$name; machine=$seat.machine; weekly=$weekly;
                 weeklyWhole=[bool]$weeklyWhole; fiveHourWhole=[bool]$fiveWhole;
                 pace2h=$pace2h; pace2hPartial=$partial; pace24h=$pace24h;
                 last6h=$last6h; last24h=$last24h; last6hNote=$last6hNote; last24hNote=$last24hNote;
                 fiveHour=$five; reset=$reset; sessionReset=$sessionReset; lastRead=$observed;
+                redeemableResets=$redeemableResets;
                 stale=[bool]$stale; history=$history; scoped=$scoped}
         }
     }

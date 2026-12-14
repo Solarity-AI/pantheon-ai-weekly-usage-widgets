@@ -100,7 +100,7 @@ $script:ExitMarkerPath = Join-Path $script:AppDir 'exited-by-user'  # left by Ex
 $script:CollectorPath = Join-Path $PSScriptRoot $script:CollectorName
 $script:UninstallPath = Join-Path $PSScriptRoot 'uninstall.ps1'
 $script:ShortcutPath  = Join-Path ([Environment]::GetFolderPath('Startup')) ('{0} Usage Widget.lnk' -f $script:ProductName)
-$script:Version       = '1.26.0'          # release version (tools\package.ps1 and the release workflow check it)
+$script:Version       = '1.27.0'          # release version (tools\package.ps1 and the release workflow check it)
 $script:HomeUrl       = 'https://solarity-ai.github.io/pantheon-ai-weekly-usage-widgets/'
 $script:BrandText     = 'by Solarity AI ' + [char]0x00B7 + ' solarityai.com'   # the maker line in the menu (never on the pill)
 $script:BrandUrl      = 'https://solarityai.com'
@@ -207,14 +207,34 @@ function Get-Left {
     return [Math]::Min(100.0, [Math]::Max(0.0, 100.0 - $u))
 }
 
+function Test-QuotaPercentDecimal {
+    # True when Format-QuotaPercent displays 2 decimals ([99, 100)).
+    param($Value, [double]$Cap = 100.0)
+    if ($null -eq $Value) { return $false }
+    $v = [Math]::Min($Cap, [Math]::Max(0.0, [double]$Value))
+    return ($v -ge 99.0 -and $v -lt 100.0)
+}
+
+function Format-QuotaPercent {
+    # Shared quota percentage display rule: whole number below 99 (never rounding up to 99/100; 98.6 -> 98%) and at 100,
+    # truncated (never rounded) to 2 decimals only in [99, 100) ("99.37%", never "100.00%").
+    param($Value, [double]$Cap = 100.0)
+    if ($null -eq $Value) { return [string][char]0x2014 }
+    $v = [Math]::Min($Cap, [Math]::Max(0.0, [double]$Value))
+    if ($v -ge 99.0 -and $v -lt 100.0) {
+        $hundredths = [Math]::Min(9999, [int][Math]::Floor($v * 100.0 + 1e-9))
+        return ('{0}.{1:00}%' -f [int][Math]::Floor($hundredths / 100), ($hundredths % 100))
+    }
+    if ($v -lt 99.0) {
+        $whole = [Math]::Min(98, [int][Math]::Round($v, [MidpointRounding]::AwayFromZero))
+        return ('{0}%' -f $whole)
+    }
+    return ('{0}%' -f [int][Math]::Round($v, [MidpointRounding]::AwayFromZero))
+}
+
 function Format-Percent {
     param($Left)
-    if ($null -eq $Left) { return [string][char]0x2014 }
-    $v = [Math]::Min(100.0, [Math]::Max(0.0, [double]$Left))
-    $r = [Math]::Round($v, 2, [MidpointRounding]::AwayFromZero)
-    if ($v -gt 0 -and $r -eq 0) { return '<0.01%' }
-    if ($v -lt 100 -and $r -ge 100) { return '99.99%' }
-    return ($r.ToString('0.00', $script:Inv) + '%')
+    return (Format-QuotaPercent $Left)
 }
 
 function Get-LevelKey {
@@ -261,12 +281,13 @@ function Format-LocalTime {
 }
 
 function Format-Rate {
-    # "1.25%/h"; a WORD JOINER after the slash keeps WPF from wrapping "%/" and "h" onto two lines.
+    # "1.2%/h"; a WORD JOINER after the slash keeps WPF from wrapping "%/" and "h" onto two lines.
     param([double]$PerHour)
     $v = [Math]::Max(0.0, $PerHour)
-    $r = [Math]::Round($v, 2, [MidpointRounding]::AwayFromZero)
-    if ($v -gt 0 -and $r -eq 0) { return ('<0.01%/' + [char]0x2060 + 'h') }
-    return ($r.ToString('0.00', $script:Inv) + '%/' + [char]0x2060 + 'h')
+    $r2 = [Math]::Round($v, 2, [MidpointRounding]::AwayFromZero)
+    if ($v -gt 0 -and $r2 -eq 0) { return ('<0.01%/' + [char]0x2060 + 'h') }
+    if ($v -gt 0 -and $v -lt 0.095) { return ($r2.ToString('0.00', $script:Inv) + '%/' + [char]0x2060 + 'h') }
+    return (([Math]::Round($v, 1, [MidpointRounding]::AwayFromZero)).ToString('0.0', $script:Inv) + '%/' + [char]0x2060 + 'h')
 }
 
 function Format-Number {
@@ -276,15 +297,15 @@ function Format-Number {
 }
 
 function Format-Share {
-    # Percent figures: always 2 decimal places in invariant culture ("99.72", "4.50", "42.00").
+    # Percent figures without the '%' sign: whole numbers except [99, 100) cut to 2 decimals ("99.37", "42", "100").
     param([double]$Value)
-    return ([Math]::Round($Value, 2, [MidpointRounding]::AwayFromZero).ToString('0.00', $script:Inv))
+    return ((Format-QuotaPercent $Value ([double]::PositiveInfinity)).TrimEnd('%'))
 }
 
 function Format-Points {
-    # "1 point", "1.00 point", "10.00 points": a count of percentage points with its noun.
+    # "1 point", "10 points": a count of percentage points with its noun.
     param([string]$Count)
-    if ($Count -eq '1' -or $Count -eq '1.00') { return "$Count point" }
+    if ($Count -eq '1') { return '1 point' }
     return "$Count points"
 }
 
@@ -433,7 +454,7 @@ function Get-LimitRowModel {
         if ($null -ne $tr) {
             $span = $(if ($tr.hours -ge 23) { '24h' } else { (Format-Span $tr.hours) -replace ' ', [char]0x00A0 })
             $m.trend_delta = $tr.delta
-            $m.trend = $(if ([Math]::Abs($tr.delta) -lt 0.005) { "no change in $span" }
+            $m.trend = $(if ([Math]::Abs($tr.delta) -lt 0.5) { "no change in $span" }
                          else { ('{0}{1} pts in {2}' -f $(if ($tr.delta -gt 0) { '+' } else { [char]0x2212 }), (Format-Share ([Math]::Abs($tr.delta))), $span) })
         }
     }
@@ -441,13 +462,9 @@ function Get-LimitRowModel {
 }
 
 function Format-UsedShare {
-    # "45.00%" of the window used (2 decimal places; "<0.01%" for a trace; "99.99%" just under 100).
+    # Shared quota share formatter: whole number except [99, 100) truncated to 2 decimals ("99.37%").
     param([double]$Used)
-    $v = [Math]::Min(100.0, [Math]::Max(0.0, $Used))
-    $r = [Math]::Round($v, 2, [MidpointRounding]::AwayFromZero)
-    if ($v -gt 0 -and $r -eq 0) { return '<0.01%' }
-    if ($v -lt 100 -and $r -ge 100) { return '99.99%' }                 # never "100.00% used" while some is left
-    return ($r.ToString('0.00', $script:Inv) + '%')
+    return (Format-QuotaPercent $Used)
 }
 
 function Get-PaceSummary {
@@ -770,7 +787,7 @@ function Get-PaceView {
             if ($Budget.over) { $bt += (' (over by {0})' -f (Format-Points (Format-Share ($Budget.used_today - $Budget.budget)))) }
             [void]$lines.Add(($bt + '.'))
         }
-        $side = $(if ($p.ahead_points -ge 0.005) { ('{0} more than even' -f (Format-Points $pts)) } elseif ($p.ahead_points -le -0.005) { ('{0} less than even' -f (Format-Points $pts)) } else { 'right on even pace' })
+        $side = $(if ($p.ahead_points -ge 0.5) { ('{0} more than even' -f (Format-Points $pts)) } elseif ($p.ahead_points -le -0.5) { ('{0} less than even' -f (Format-Points $pts)) } else { 'right on even pace' })
         [void]$lines.Add(('{0}% used so far; even pace would be {1}% by now ({2}).' -f (Format-Share $p.used), (Format-Share $p.expected_used), $side))
 
         if ($p.basis -eq 'recent') {
@@ -791,7 +808,7 @@ function Get-PaceView {
         }
         if ($null -ne $p.prev_used) {
             $d = $p.used - $p.prev_used
-            $cmp = $(if ([Math]::Abs($d) -lt 0.005) { 'about the same as now' } elseif ($d -gt 0) { ('{0} less than now' -f (Format-Points (Format-Share $d))) } else { ('{0} more than now' -f (Format-Points (Format-Share (-$d)))) })
+            $cmp = $(if ([Math]::Abs($d) -lt 0.5) { 'about the same as now' } elseif ($d -gt 0) { ('{0} less than now' -f (Format-Points (Format-Share $d))) } else { ('{0} more than now' -f (Format-Points (Format-Share (-$d)))) })
             [void]$lines.Add(('Last week at this point: {0}% used ({1}).' -f (Format-Share $p.prev_used), $cmp))
         }
     }
@@ -829,11 +846,12 @@ function Get-AlertsDue {
         $crossed = @(@($Settings.alert_at) + 0 | Where-Object { $left -le [double]$_ } | Sort-Object -Unique)
         $new = @($crossed | Where-Object { -not (Test-AlertSent $Sent 'w' $rk ":$_") })
         if ($new.Count -gt 0) {
-            $wWhole = ($null -ne $w -and $w.whole_percent -eq $true)
+            $wUsed = 100.0 - $left
+            $wWhole = ($null -ne $w -and $w.whole_percent -eq $true -and (Test-QuotaPercentDecimal $wUsed))
             $wMark = $(if ($wWhole) { ' ' + [char]0x2248 } else { '' })
             $when = ('Resets {0} (in {1}).' -f (Format-LocalTime $reset $Now), (Get-ResetText $reset $Now))
             if ($left -le 0) { $title = "$Product`: weekly limit reached" }
-            else { $title = ('{0}: {1}{2} of the weekly limit used' -f $Product, (Format-UsedShare (100.0 - $left)), $wMark) }
+            else { $title = ('{0}: {1}{2} of the weekly limit used' -f $Product, (Format-UsedShare $wUsed), $wMark) }
             $text = $when
             if ($null -ne $WeeklyPace -and $WeeklyPace.runs_out) { $text += (' At this speed it runs out {0}.' -f (Format-LocalTime $WeeklyPace.run_out_at $Now)) }
             if ($wWhole) { $text += ' Source reports whole percent.' }
@@ -853,11 +871,12 @@ function Get-AlertsDue {
         $sh = [long][Math]::Round((ConvertTo-Unix $sr) / 3600.0)
         $sk = "s:$sh"
         if (-not (Test-AlertSent $Sent 's' $sh)) {
-            $sWhole = ($null -ne $s -and $s.whole_percent -eq $true)
+            $sUsed = 100.0 - $sl
+            $sWhole = ($null -ne $s -and $s.whole_percent -eq $true -and (Test-QuotaPercentDecimal $sUsed))
             $sMark = $(if ($sWhole) { ' ' + [char]0x2248 } else { '' })
             $sText = ('It resets {0} (in {1}).' -f (Format-LocalTime $sr $Now), (Get-ResetText $sr $Now))
             if ($sWhole) { $sText += ' Source reports whole percent.' }
-            [void]$out.Add([pscustomobject]@{ title = ('{0}: 5-hour limit almost used ({1}{2} used)' -f $Product, (Format-UsedShare (100.0 - $sl)), $sMark); text = $sText; keys = @($sk) })
+            [void]$out.Add([pscustomobject]@{ title = ('{0}: 5-hour limit almost used ({1}{2} used)' -f $Product, (Format-UsedShare $sUsed), $sMark); text = $sText; keys = @($sk) })
         }
     }
     return $out.ToArray()
@@ -3114,7 +3133,8 @@ function Add-LimitRow {
     $chip = New-Object Windows.Controls.Border
     $chip.CornerRadius = 11; $chip.Padding = '10,2,10,3'; $chip.VerticalAlignment = 'Center'; $chip.Margin = '10,0,0,0'
     $chip.Background = Get-TintBrush $src[$m.level + 'Chip'] $(if ($Theme.name -eq 'dark') { 0x2E } else { 0x1F })
-    if ($m.whole_percent -and $null -ne $m.left) {
+    $showWhole = $m.whole_percent -and $null -ne $m.left -and (Test-QuotaPercentDecimal (100.0 - $m.left))
+    if ($showWhole) {
         $chipText = New-TextBlock '' 14.7 $Theme[$m.level + 'ChipB'] 'SemiBold'
         [void]$chipText.Inlines.Add((New-Object Windows.Documents.Run $m.used_text))
         $approxRun = New-Object Windows.Documents.Run (([string][char]0x2009) + [char]0x2248)
@@ -3135,7 +3155,7 @@ function Add-LimitRow {
     if ($ShowBar) {
         $bar = New-Bar $m.fraction $Theme[$m.level + 'GradB'] $Theme.trackB 8
         $bar.Margin = '0,8,0,0'
-        $bar.ToolTip = $(if ($m.whole_percent -and $null -ne $m.left) { "$($m.used_text) · source reports whole percent" } else { $m.used_text })
+        $bar.ToolTip = $(if ($showWhole) { "$($m.used_text) · source reports whole percent" } else { $m.used_text })
         [void]$panel.Children.Add($bar)
     }
     if ($m.reset -or $m.trend) {
@@ -3286,8 +3306,8 @@ function Update-Chart {
         [Windows.Controls.Canvas]::SetLeft($tb, [double]$dl.x - 30); [Windows.Controls.Canvas]::SetTop($tb, 1)
         [void]$ui.ChartDays.Children.Add($tb)
     }
-    # The scale at the top left ("100.00%") and on the 25/50/75% gridlines, so a point on the line reads as a share.
-    foreach ($tk in @(@('100.00%', 2.0), @('75.00%', ($H * 0.25 - 17)), @('50.00%', ($H * 0.5 - 17)), @('25.00%', ($H * 0.75 - 17)))) {
+    # The scale at the top left ("100%") and on the 25/50/75% gridlines, so a point on the line reads as a share.
+    foreach ($tk in @(@((Format-QuotaPercent 100), 2.0), @((Format-QuotaPercent 75), ($H * 0.25 - 17)), @((Format-QuotaPercent 50), ($H * 0.5 - 17)), @((Format-QuotaPercent 25), ($H * 0.75 - 17)))) {
         if ([double]$tk[1] -lt 0) { continue }
         $sc = New-TextBlock $tk[0] 13 $T.dimB
         $sc.TextWrapping = 'NoWrap'; $sc.Opacity = 0.85

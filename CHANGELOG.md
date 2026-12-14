@@ -4,6 +4,10 @@ Each release is listed here, newest first. The version is `$script:Version` in `
 
 ## Unreleased
 
+## 1.25.0 (2026-12-14)
+
+**Changed (Windows):** every percentage and hourly rate in the taskbar pill, overview, seat detail, chart, tooltips and alerts now shows exactly 2 decimal places (such as `99.72%` and `2.52%/h`). Sources that only report whole-percent integers show a small `≈` marker with the tooltip "source reports whole percent".
+
 ## 1.24.0 (2026-12-14)
 
 **Added (Windows):** Runs out and Before reset show when a weekly limit will run out at the last 2 hours’ pace and how early that is. Hover over either value or open the account to compare the 24-hour pace.

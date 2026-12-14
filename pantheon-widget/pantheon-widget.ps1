@@ -100,7 +100,7 @@ $script:ExitMarkerPath = Join-Path $script:AppDir 'exited-by-user'  # left by Ex
 $script:CollectorPath = Join-Path $PSScriptRoot $script:CollectorName
 $script:UninstallPath = Join-Path $PSScriptRoot 'uninstall.ps1'
 $script:ShortcutPath  = Join-Path ([Environment]::GetFolderPath('Startup')) ('{0} Usage Widget.lnk' -f $script:ProductName)
-$script:Version       = '1.24.0'          # release version (tools\package.ps1 and the release workflow check it)
+$script:Version       = '1.25.0'          # release version (tools\package.ps1 and the release workflow check it)
 $script:HomeUrl       = 'https://solarity-ai.github.io/pantheon-ai-weekly-usage-widgets/'
 $script:BrandText     = 'by Solarity AI ' + [char]0x00B7 + ' solarityai.com'   # the maker line in the menu (never on the pill)
 $script:BrandUrl      = 'https://solarityai.com'
@@ -210,10 +210,11 @@ function Get-Left {
 function Format-Percent {
     param($Left)
     if ($null -eq $Left) { return [string][char]0x2014 }
-    $r = [Math]::Round([double]$Left, [MidpointRounding]::AwayFromZero)
-    if ($Left -gt 0 -and $r -eq 0) { return '<1%' }
-    if ($Left -lt 100 -and $r -eq 100) { return '99%' }
-    return ('{0}%' -f [int]$r)
+    $v = [Math]::Min(100.0, [Math]::Max(0.0, [double]$Left))
+    $r = [Math]::Round($v, 2, [MidpointRounding]::AwayFromZero)
+    if ($v -gt 0 -and $r -eq 0) { return '<0.01%' }
+    if ($v -lt 100 -and $r -ge 100) { return '99.99%' }
+    return ($r.ToString('0.00', $script:Inv) + '%')
 }
 
 function Get-LevelKey {
@@ -260,10 +261,12 @@ function Format-LocalTime {
 }
 
 function Format-Rate {
-    # "1.2%/h"; a WORD JOINER after the slash keeps WPF from wrapping "%/" and "h" onto two lines.
+    # "1.25%/h"; a WORD JOINER after the slash keeps WPF from wrapping "%/" and "h" onto two lines.
     param([double]$PerHour)
-    $fmt = $(if ($PerHour -lt 0.095) { '0.00' } else { '0.0' })
-    return ($PerHour.ToString($fmt, [Globalization.CultureInfo]::CurrentCulture) + '%/' + [char]0x2060 + 'h')
+    $v = [Math]::Max(0.0, $PerHour)
+    $r = [Math]::Round($v, 2, [MidpointRounding]::AwayFromZero)
+    if ($v -gt 0 -and $r -eq 0) { return ('<0.01%/' + [char]0x2060 + 'h') }
+    return ($r.ToString('0.00', $script:Inv) + '%/' + [char]0x2060 + 'h')
 }
 
 function Format-Number {
@@ -273,15 +276,15 @@ function Format-Number {
 }
 
 function Format-Share {
-    # Percent figures: whole numbers from 10 up, one decimal below (so "4.5%" but "42%", never "41.6%").
+    # Percent figures: always 2 decimal places in invariant culture ("99.72", "4.50", "42.00").
     param([double]$Value)
-    return (Format-Number $Value $(if ([Math]::Abs($Value) -ge 10) { 0 } else { 1 }))
+    return ([Math]::Round($Value, 2, [MidpointRounding]::AwayFromZero).ToString('0.00', $script:Inv))
 }
 
 function Format-Points {
-    # "1 point", "10 points": a count of percentage points with its noun.
+    # "1 point", "1.00 point", "10.00 points": a count of percentage points with its noun.
     param([string]$Count)
-    if ($Count -eq '1') { return '1 point' }
+    if ($Count -eq '1' -or $Count -eq '1.00') { return "$Count point" }
     return "$Count points"
 }
 
@@ -417,7 +420,8 @@ function Get-LimitRowModel {
     # (from readings on this PC of the same window, 6 to 24 h old; none for windows shorter than a day).
     param([string]$Label, $Window, $Samples = @(), $Now = [DateTime]::UtcNow)
     $left = Get-Left $Window
-    $m = [ordered]@{ label = $Label; left = $left; level = (Get-LevelKey $left)
+    $whole = [bool]($null -ne $Window -and $Window.whole_percent -eq $true)
+    $m = [ordered]@{ label = $Label; left = $left; level = (Get-LevelKey $left); whole_percent = $whole
                      used_text = $(if ($null -eq $left) { 'no reading yet' } else { ('{0} used' -f (Format-UsedShare (100.0 - $left))) })
                      fraction = $(if ($null -eq $left) { 0.0 } else { (100.0 - $left) / 100.0 })
                      reset = $(if ($null -ne $Window) { $(if ($null -eq $Window.resets_at -and $left -eq 100) { 'Resets after first use' } else { Format-ResetLine $Window.resets_at $Now }) } else { $null })
@@ -429,7 +433,7 @@ function Get-LimitRowModel {
         if ($null -ne $tr) {
             $span = $(if ($tr.hours -ge 23) { '24h' } else { (Format-Span $tr.hours) -replace ' ', [char]0x00A0 })
             $m.trend_delta = $tr.delta
-            $m.trend = $(if ([Math]::Abs($tr.delta) -lt 0.5) { "no change in $span" }
+            $m.trend = $(if ([Math]::Abs($tr.delta) -lt 0.005) { "no change in $span" }
                          else { ('{0}{1} pts in {2}' -f $(if ($tr.delta -gt 0) { '+' } else { [char]0x2212 }), (Format-Share ([Math]::Abs($tr.delta))), $span) })
         }
     }
@@ -437,12 +441,13 @@ function Get-LimitRowModel {
 }
 
 function Format-UsedShare {
-    # "45%" of the window used (whole numbers; "<1%" for a trace).
+    # "45.00%" of the window used (2 decimal places; "<0.01%" for a trace; "99.99%" just under 100).
     param([double]$Used)
-    $r = [Math]::Round($Used, [MidpointRounding]::AwayFromZero)
-    if ($Used -gt 0 -and $r -eq 0) { return '<1%' }
-    if ($Used -lt 100 -and $r -ge 100) { return '99%' }                 # never "100% used" while some is left
-    return ('{0}%' -f [int][Math]::Min(100, [Math]::Max(0, $r)))
+    $v = [Math]::Min(100.0, [Math]::Max(0.0, $Used))
+    $r = [Math]::Round($v, 2, [MidpointRounding]::AwayFromZero)
+    if ($v -gt 0 -and $r -eq 0) { return '<0.01%' }
+    if ($v -lt 100 -and $r -ge 100) { return '99.99%' }                 # never "100.00% used" while some is left
+    return ($r.ToString('0.00', $script:Inv) + '%')
 }
 
 function Get-PaceSummary {
@@ -732,7 +737,7 @@ function Get-PaceView {
     $p = $Weekly
     $lines = New-Object System.Collections.ArrayList
     $level = 'green'; $pill = $null
-    $pts = [Math]::Round([Math]::Abs($p.ahead_points), [MidpointRounding]::AwayFromZero)
+    $pts = Format-Share ([Math]::Abs($p.ahead_points))
     if ($p.limited) {
         $title = 'Limit reached'
         $level = 'red'
@@ -741,10 +746,10 @@ function Get-PaceView {
         if ($null -eq $p.speed_pct) { $title = 'Pace: too early to judge'; $level = 'gray' }
         elseif ([Math]::Abs($p.speed_pct) -lt 10) { $title = 'Pace: about even' }
         elseif ($p.speed_pct -gt 0) {
-            $title = ('Pace: {0}% faster than even' -f [Math]::Round($p.speed_pct, [MidpointRounding]::AwayFromZero)); $level = 'amber'
+            $title = ('Pace: {0}% faster than even' -f (Format-Share $p.speed_pct)); $level = 'amber'
             if ($p.speed_pct -ge 100) { $title += (' ({0}' -f (1 + $p.speed_pct / 100.0).ToString('0.0', [Globalization.CultureInfo]::CurrentCulture)) + [char]0x00D7 + ')' }
         }
-        else { $title = ('Pace: {0}% slower than even' -f [Math]::Round(-$p.speed_pct, [MidpointRounding]::AwayFromZero)) }
+        else { $title = ('Pace: {0}% slower than even' -f (Format-Share (-$p.speed_pct))) }
         $speedLine = $null
         if ($p.runs_out -and $null -ne $p.speed_pct) {
             # Running out decides the headline; the speed comparison becomes a detail (it can be "slower" and still run out).
@@ -758,15 +763,15 @@ function Get-PaceView {
             if ($null -ne $p.speed_pct) { $pill = ('out ' + (Format-Span $p.run_out_in_h)) }   # no pill alarm in the first hour
             if ($speedLine) { [void]$lines.Add($speedLine) }
         } elseif ($null -ne $p.left_at_reset) {
-            [void]$lines.Add(('At this speed it lasts until the reset ({0}) with about {1}% used.' -f (Format-LocalTime $p.reset $Now), [Math]::Round(100.0 - $p.left_at_reset, [MidpointRounding]::AwayFromZero)))
+            [void]$lines.Add(('At this speed it lasts until the reset ({0}) with about {1}% used.' -f (Format-LocalTime $p.reset $Now), (Format-Share (100.0 - $p.left_at_reset))))
         }
         if ($null -ne $Budget) {
             $bt = ('Today: {0}% used of a {1}% daily budget' -f (Format-Share $Budget.used_today), (Format-Share $Budget.budget))
             if ($Budget.over) { $bt += (' (over by {0})' -f (Format-Points (Format-Share ($Budget.used_today - $Budget.budget)))) }
             [void]$lines.Add(($bt + '.'))
         }
-        $side = $(if ($p.ahead_points -ge 0.5) { ('{0} more than even' -f (Format-Points $pts)) } elseif ($p.ahead_points -le -0.5) { ('{0} less than even' -f (Format-Points $pts)) } else { 'right on even pace' })
-        [void]$lines.Add(('{0}% used so far; even pace would be {1}% by now ({2}).' -f [Math]::Round($p.used, [MidpointRounding]::AwayFromZero), [Math]::Round($p.expected_used, [MidpointRounding]::AwayFromZero), $side))
+        $side = $(if ($p.ahead_points -ge 0.005) { ('{0} more than even' -f (Format-Points $pts)) } elseif ($p.ahead_points -le -0.005) { ('{0} less than even' -f (Format-Points $pts)) } else { 'right on even pace' })
+        [void]$lines.Add(('{0}% used so far; even pace would be {1}% by now ({2}).' -f (Format-Share $p.used), (Format-Share $p.expected_used), $side))
 
         if ($p.basis -eq 'recent') {
             $sp = ('Speed: {0} over the last {1}' -f (Format-Rate $p.recent_rate), (Format-Span $p.recent_span_h))
@@ -777,7 +782,7 @@ function Get-PaceView {
         }
         if ($p.basis -eq 'recent' -and $null -ne $p.avg_rate -and $p.avg_runs_out -ne $p.runs_out) {
             if ($p.avg_runs_out) { [void]$lines.Add(('At the window average it would run out {0}.' -f (Format-LocalTime $p.avg_run_out_at $Now))) }
-            elseif ($null -ne $p.avg_left_at_reset) { [void]$lines.Add(('At the window average it would last, with about {0}% used at the reset.' -f [Math]::Round(100.0 - $p.avg_left_at_reset, [MidpointRounding]::AwayFromZero))) }
+            elseif ($null -ne $p.avg_left_at_reset) { [void]$lines.Add(('At the window average it would last, with about {0}% used at the reset.' -f (Format-Share (100.0 - $p.avg_left_at_reset)))) }
         }
         if ($null -ne $p.budget_rate) {
             $b = ('To last until the reset: at most {0}' -f (Format-Rate $p.budget_rate))
@@ -786,15 +791,15 @@ function Get-PaceView {
         }
         if ($null -ne $p.prev_used) {
             $d = $p.used - $p.prev_used
-            $cmp = $(if ([Math]::Abs($d) -lt 0.5) { 'about the same as now' } elseif ($d -gt 0) { ('{0} less than now' -f (Format-Points ([Math]::Round($d, [MidpointRounding]::AwayFromZero)))) } else { ('{0} more than now' -f (Format-Points ([Math]::Round(-$d, [MidpointRounding]::AwayFromZero)))) })
-            [void]$lines.Add(('Last week at this point: {0}% used ({1}).' -f [Math]::Round($p.prev_used, [MidpointRounding]::AwayFromZero), $cmp))
+            $cmp = $(if ([Math]::Abs($d) -lt 0.005) { 'about the same as now' } elseif ($d -gt 0) { ('{0} less than now' -f (Format-Points (Format-Share $d))) } else { ('{0} more than now' -f (Format-Points (Format-Share (-$d)))) })
+            [void]$lines.Add(('Last week at this point: {0}% used ({1}).' -f (Format-Share $p.prev_used), $cmp))
         }
     }
     if ($null -ne $Session) {
         $s = $Session
         if ($s.limited) { [void]$lines.Add(('5-hour limit reached; it resets {0} (in {1}).' -f (Format-LocalTime $s.reset $Now), (Format-Span $s.remaining_h))) }
-        elseif ($s.runs_out) { [void]$lines.Add(('5-hour window: {0}% used; at this speed it runs out {1} (in {2}).' -f [Math]::Round($s.used, [MidpointRounding]::AwayFromZero), (Format-LocalTime $s.run_out_at $Now), (Format-Span $s.run_out_in_h))) }
-        elseif ($null -ne $s.rate) { [void]$lines.Add(('5-hour window: {0}% used; at this speed it lasts until it resets {1}.' -f [Math]::Round($s.used, [MidpointRounding]::AwayFromZero), (Format-LocalTime $s.reset $Now))) }
+        elseif ($s.runs_out) { [void]$lines.Add(('5-hour window: {0}% used; at this speed it runs out {1} (in {2}).' -f (Format-Share $s.used), (Format-LocalTime $s.run_out_at $Now), (Format-Span $s.run_out_in_h))) }
+        elseif ($null -ne $s.rate) { [void]$lines.Add(('5-hour window: {0}% used; at this speed it lasts until it resets {1}.' -f (Format-Share $s.used), (Format-LocalTime $s.reset $Now))) }
     }
     return [pscustomobject]@{ title = $title; level = $level; lines = $lines.ToArray(); pill = $pill }
 }
@@ -824,11 +829,14 @@ function Get-AlertsDue {
         $crossed = @(@($Settings.alert_at) + 0 | Where-Object { $left -le [double]$_ } | Sort-Object -Unique)
         $new = @($crossed | Where-Object { -not (Test-AlertSent $Sent 'w' $rk ":$_") })
         if ($new.Count -gt 0) {
+            $wWhole = ($null -ne $w -and $w.whole_percent -eq $true)
+            $wMark = $(if ($wWhole) { ' ' + [char]0x2248 } else { '' })
             $when = ('Resets {0} (in {1}).' -f (Format-LocalTime $reset $Now), (Get-ResetText $reset $Now))
             if ($left -le 0) { $title = "$Product`: weekly limit reached" }
-            else { $title = ('{0}: {1} of the weekly limit used' -f $Product, (Format-UsedShare (100.0 - $left))) }
+            else { $title = ('{0}: {1}{2} of the weekly limit used' -f $Product, (Format-UsedShare (100.0 - $left)), $wMark) }
             $text = $when
             if ($null -ne $WeeklyPace -and $WeeklyPace.runs_out) { $text += (' At this speed it runs out {0}.' -f (Format-LocalTime $WeeklyPace.run_out_at $Now)) }
+            if ($wWhole) { $text += ' Source reports whole percent.' }
             [void]$out.Add([pscustomobject]@{ title = $title; text = $text; keys = @($crossed | ForEach-Object { "w:$rk`:$_" }) })
         }
         if ($Settings.alert_runout -and $null -ne $WeeklyPace -and $WeeklyPace.runs_out -and $null -ne $WeeklyPace.speed_pct -and $WeeklyPace.spare_h -ge 6 -and $left -gt 0 -and -not (Test-AlertSent $Sent 'r' $rk)) {
@@ -845,7 +853,11 @@ function Get-AlertsDue {
         $sh = [long][Math]::Round((ConvertTo-Unix $sr) / 3600.0)
         $sk = "s:$sh"
         if (-not (Test-AlertSent $Sent 's' $sh)) {
-            [void]$out.Add([pscustomobject]@{ title = ('{0}: 5-hour limit almost used ({1} used)' -f $Product, (Format-UsedShare (100.0 - $sl))); text = ('It resets {0} (in {1}).' -f (Format-LocalTime $sr $Now), (Get-ResetText $sr $Now)); keys = @($sk) })
+            $sWhole = ($null -ne $s -and $s.whole_percent -eq $true)
+            $sMark = $(if ($sWhole) { ' ' + [char]0x2248 } else { '' })
+            $sText = ('It resets {0} (in {1}).' -f (Format-LocalTime $sr $Now), (Get-ResetText $sr $Now))
+            if ($sWhole) { $sText += ' Source reports whole percent.' }
+            [void]$out.Add([pscustomobject]@{ title = ('{0}: 5-hour limit almost used ({1}{2} used)' -f $Product, (Format-UsedShare (100.0 - $sl)), $sMark); text = $sText; keys = @($sk) })
         }
     }
     return $out.ToArray()
@@ -3102,7 +3114,18 @@ function Add-LimitRow {
     $chip = New-Object Windows.Controls.Border
     $chip.CornerRadius = 11; $chip.Padding = '10,2,10,3'; $chip.VerticalAlignment = 'Center'; $chip.Margin = '10,0,0,0'
     $chip.Background = Get-TintBrush $src[$m.level + 'Chip'] $(if ($Theme.name -eq 'dark') { 0x2E } else { 0x1F })
-    $chip.Child = New-TextBlock $m.used_text 14.7 $Theme[$m.level + 'ChipB'] 'SemiBold'
+    if ($m.whole_percent -and $null -ne $m.left) {
+        $chipText = New-TextBlock '' 14.7 $Theme[$m.level + 'ChipB'] 'SemiBold'
+        [void]$chipText.Inlines.Add((New-Object Windows.Documents.Run $m.used_text))
+        $approxRun = New-Object Windows.Documents.Run (([string][char]0x2009) + [char]0x2248)
+        $approxRun.FontSize = 11.5; $approxRun.Foreground = $Theme.dimB; $approxRun.FontWeight = 'Normal'
+        [void]$chipText.Inlines.Add($approxRun)
+        $chip.Child = $chipText
+        $chip.ToolTip = 'source reports whole percent'
+        [Windows.Automation.AutomationProperties]::SetHelpText($chip, 'source reports whole percent')
+    } else {
+        $chip.Child = New-TextBlock $m.used_text 14.7 $Theme[$m.level + 'ChipB'] 'SemiBold'
+    }
     $chip.Child.TextWrapping = 'NoWrap'
     [Windows.Controls.DockPanel]::SetDock($chip, 'Right')
     $t = New-TextBlock $m.label 16 $Theme.fgB 'SemiBold'
@@ -3112,6 +3135,7 @@ function Add-LimitRow {
     if ($ShowBar) {
         $bar = New-Bar $m.fraction $Theme[$m.level + 'GradB'] $Theme.trackB 8
         $bar.Margin = '0,8,0,0'
+        $bar.ToolTip = $(if ($m.whole_percent -and $null -ne $m.left) { "$($m.used_text) · source reports whole percent" } else { $m.used_text })
         [void]$panel.Children.Add($bar)
     }
     if ($m.reset -or $m.trend) {
@@ -3262,8 +3286,8 @@ function Update-Chart {
         [Windows.Controls.Canvas]::SetLeft($tb, [double]$dl.x - 30); [Windows.Controls.Canvas]::SetTop($tb, 1)
         [void]$ui.ChartDays.Children.Add($tb)
     }
-    # The scale at the top left ("100%") and on the 25/50/75% gridlines, so a point on the line reads as a share.
-    foreach ($tk in @(@('100%', 2.0), @('75%', ($H * 0.25 - 17)), @('50%', ($H * 0.5 - 17)), @('25%', ($H * 0.75 - 17)))) {
+    # The scale at the top left ("100.00%") and on the 25/50/75% gridlines, so a point on the line reads as a share.
+    foreach ($tk in @(@('100.00%', 2.0), @('75.00%', ($H * 0.25 - 17)), @('50.00%', ($H * 0.5 - 17)), @('25.00%', ($H * 0.75 - 17)))) {
         if ([double]$tk[1] -lt 0) { continue }
         $sc = New-TextBlock $tk[0] 13 $T.dimB
         $sc.TextWrapping = 'NoWrap'; $sc.Opacity = 0.85
@@ -3297,7 +3321,7 @@ function Update-Chart {
     [void]$ui.Chart.Children.Add((New-Polyline $Geo.actual $LevelBrush 2.2 $false))
     $dot = New-Object Windows.Shapes.Ellipse
     $dot.Width = 9; $dot.Height = 9; $dot.Fill = $LevelBrush
-    [Windows.Controls.Canvas]::SetLeft($dot, [double]$Geo.now[0] - 4.5); [Windows.Controls.Canvas]::SetTop($dot, [double]$Geo.now[1] - 4.5)
+    [Windows.Controls.Canvas]::SetLeft($dot, [double]$Geo.now[0] - 4.5); [Windows.Controls.Canvas]::SetTop($dot, [Math]::Max(1.0, [Math]::Min($H - 10.0, [double]$Geo.now[1] - 4.5)))
     [void]$ui.Chart.Children.Add($dot)
     # Reset marker: an accent line on the right edge with "Reset" beside it.
     $rx = [Math]::Min($W - 1.5, [double]$Geo.reset_x)

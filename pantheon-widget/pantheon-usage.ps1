@@ -15,13 +15,26 @@ function ConvertTo-PantheonTimestamp($Value) {
 function Get-PantheonPercent($Value) {
     if ($null -eq $Value -or $Value -is [bool] -or $Value -is [string]) { return $null }
     if ($Value -isnot [ValueType] -or $Value -lt 0 -or $Value -gt 100) { return $null }
-    return [double]$Value
+    return [Math]::Round([double]$Value, 2)
 }
 
-# The points of a weekly limit used in a recent span, as Olympus sends them (1 decimal); $null when Olympus has none.
+# The points of a weekly limit used in a recent span, as Olympus sends them (2 decimals); $null when Olympus has none.
 function Get-PantheonRecentUse($Value) {
     if ($null -eq $Value -or $Value -is [bool] -or $Value -is [string] -or $Value -isnot [ValueType] -or $Value -lt 0) { return $null }
-    return [Math]::Round([double]$Value, 1)
+    return [Math]::Round([double]$Value, 2)
+}
+
+# True when the upstream source only reports whole-percent integers (never invent fractional precision).
+function Get-PantheonWholePercent($Window, [string]$Tool, $Used) {
+    if ($null -eq $Used) { return $false }
+    if ($null -ne $Window) {
+        $prop = $Window.PSObject.Properties['wholePercent']
+        if ($prop -and $prop.Value -is [bool]) { return [bool]$prop.Value }
+        $prop2 = $Window.PSObject.Properties['whole_percent']
+        if ($prop2 -and $prop2.Value -is [bool]) { return [bool]$prop2.Value }
+    }
+    if ($Tool -eq 'antigravity') { return $false }
+    return ([double]$Used -eq [Math]::Truncate([double]$Used))
 }
 
 # Keep fractional points per hour until display. A missing, negative or invalid rate is not zero use.
@@ -236,13 +249,19 @@ function Get-PantheonRows($Seats, $Readings, $Previous, [long]$Now, [bool]$Unava
             if ($null -ne $observed -and $observed -le $oldestWeekly) { $weekly = $null }
             $reset = if ($useLive) { $best.reset } else { $old.reset }
             if ($null -eq $reset -and $old.reset -gt $Now) { $reset = $old.reset }
+            $weeklyWhole = if ($null -eq $weekly) { $false }
+                elseif ($useLive) { Get-PantheonWholePercent $best.week $seat.tool $weekly }
+                elseif ($old -and $old.PSObject.Properties['weeklyWhole'] -and $old.weeklyWhole -is [bool]) { [bool]$old.weeklyWhole }
+                else { Get-PantheonWholePercent $null $seat.tool $weekly }
             $stale = $Unavailable -or -not $useLive -or $Now - $observed -gt 1800
             $five = $null
+            $fiveWhole = $false
             $sessionReset = $null
             if (-not $stale) {
                 $sessionReset = ConvertTo-PantheonTimestamp $best.session.resetsAt
                 if (-not $best.session.resetPassed -and ($null -eq $sessionReset -or $sessionReset -gt $Now)) {
                     $five = Get-PantheonPercent $best.session.usedPercent
+                    $fiveWhole = Get-PantheonWholePercent $best.session $seat.tool $five
                 }
             }
             $history = @(if ($old -and ($null -eq $reset -or $reset -gt $Now) -and
@@ -261,7 +280,8 @@ function Get-PantheonRows($Seats, $Readings, $Previous, [long]$Now, [bool]$Unava
                     $limitReset = ConvertTo-PantheonTimestamp $limit.resetsAt
                     if ($null -eq $used -or ($limitReset -and $limitReset -le $Now)) { continue }
                     [pscustomobject]@{id=("$($limit.kind):$($limit.name)"); name=$limit.name; kind=$limit.kind
-                        used=$used; left=(100.0 - $used); resets_at=$limit.resetsAt; window_seconds=$limit.windowSeconds}
+                        used=$used; left=[Math]::Round((100.0 - $used), 2); resets_at=$limit.resetsAt; window_seconds=$limit.windowSeconds
+                        whole_percent=(Get-PantheonWholePercent $limit $seat.tool $used)}
                 }
             })
             # How much of the weekly limit went in the last 6 and 24 hours: Olympus works it out from its history of
@@ -281,6 +301,7 @@ function Get-PantheonRows($Seats, $Readings, $Previous, [long]$Now, [bool]$Unava
                 $last24hNote = if ($null -ne $last24h) { '' } elseif ($best.week.usedLast24hNote -is [string] -and $best.week.usedLast24hNote) { $best.week.usedLast24hNote } else { $noValue }
             }
             [pscustomobject]@{id=$id; seatId=$seat.id; name=$name; machine=$seat.machine; weekly=$weekly;
+                weeklyWhole=[bool]$weeklyWhole; fiveHourWhole=[bool]$fiveWhole;
                 pace2h=$pace2h; pace2hPartial=$partial; pace24h=$pace24h;
                 last6h=$last6h; last24h=$last24h; last6hNote=$last6hNote; last24hNote=$last24hNote;
                 fiveHour=$five; reset=$reset; sessionReset=$sessionReset; lastRead=$observed;

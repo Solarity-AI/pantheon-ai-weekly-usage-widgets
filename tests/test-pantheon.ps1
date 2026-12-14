@@ -80,8 +80,13 @@ $recentReadings = @(
 $recent = @(Get-PantheonRows $seats $recentReadings @() $now $false)
 $recentAlpha = $recent | Where-Object id -eq 'alpha'
 $recentBeta = $recent | Where-Object id -eq 'beta'
-Check 'a row carries the last 6 and 24 hours of its weekly limit, to 1 decimal' (
-    $recentAlpha.last6h -eq 2.4 -and $recentAlpha.last24h -eq 12.4 -and $recentAlpha.last6hNote -eq '' -and $recentAlpha.last24hNote -eq '') "$($recentAlpha.last6h) / $($recentAlpha.last24h)"
+Check 'a row carries the last 6 and 24 hours of its weekly limit, to 2 decimals' (
+    $recentAlpha.last6h -eq 2.44 -and $recentAlpha.last24h -eq 12.4 -and $recentAlpha.last6hNote -eq '' -and $recentAlpha.last24hNote -eq '') "$($recentAlpha.last6h) / $($recentAlpha.last24h)"
+Check 'wholePercent is inferred for whole-only sources and preserved when Olympus sends it' (
+    $recentBeta.weeklyWhole -and -not ($recent | Where-Object id -eq 'dual:gemini').weeklyWhole -and
+    -not (Get-PantheonWholePercent ([pscustomobject]@{ wholePercent = $false }) 'claude' 100) -and
+    (Get-PantheonWholePercent ([pscustomobject]@{ wholePercent = $true }) 'codex' 100) -and
+    -not (Get-PantheonWholePercent $null 'claude' 99.72)) "$($recentBeta.weeklyWhole)"
 Check 'a true 0 stays 0, and a span Olympus could not measure stays unknown with its reason, never 0' (
     $null -ne $recentBeta.last6h -and $recentBeta.last6h -eq 0 -and $null -eq $recentBeta.last24h -and $recentBeta.last24hNote -eq $shortHistory) "$($recentBeta.last6h) / $($recentBeta.last24h) / $($recentBeta.last24hNote)"
 $recentGemini = $recent | Where-Object id -eq 'dual:gemini'
@@ -95,9 +100,9 @@ $recentOffline = @(Get-PantheonRows $seats @() $recent $now $true)
 Check 'a saved row has no recent use: both spans unknown with the reason' (
     @($recentOffline | Where-Object { $null -ne $_.last6h -or $null -ne $_.last24h -or $_.last6hNote -notlike 'No current reading*' -or $_.last24hNote -notlike 'No current reading*' }).Count -eq 0 -and
     ($recentOffline | Where-Object id -eq 'alpha').weekly -eq 40) $recentOffline.Count
-Check 'a malformed recent-use value is unknown, a large one is kept' (
+Check 'a malformed recent-use value is unknown, a large one is kept to 2 decimals' (
     $null -eq (Get-PantheonRecentUse 'bad') -and $null -eq (Get-PantheonRecentUse $true) -and $null -eq (Get-PantheonRecentUse (-1)) -and
-    $null -eq (Get-PantheonRecentUse $null) -and (Get-PantheonRecentUse 104.26) -eq 104.3) (Get-PantheonRecentUse 104.26)
+    $null -eq (Get-PantheonRecentUse $null) -and (Get-PantheonRecentUse 104.264) -eq 104.26) (Get-PantheonRecentUse 104.264)
 # The forecast uses the rate from the same weekly pool as the displayed share. Older servers send none.
 $recentReadings[2].windows[0] | Add-Member -NotePropertyMembers @{pace2h=0; pace2hPartial=$true; pace24h=$null}
 $recentReadings[2].windows[1] | Add-Member -NotePropertyMembers @{pace2h=0.0048; pace2hPartial=$false; pace24h=1.25}
@@ -378,13 +383,13 @@ $forecast = Get-PantheonForecast $sample $true $noon
 Check '2 h pace predicts a same-day Central clock and a positive 2 d 5 h lead' (
     $forecast.runsOut -eq '16:00' -and $forecast.beforeReset -eq '2 d 5 h' -and $forecast.warning) $forecast.runsOut
 Check 'both rates and the next-day forecast use the same real weekly reset' (
-    $forecast.detail -like '*2 h*5.0%/h*16:00*2 d 5 h early*24 h*1.0%/h*Tue 08:00*1 d 13 h early*') $forecast.detail
+    $forecast.detail -like '*2 h*5.00%/h*16:00*2 d 5 h early*24 h*1.00%/h*Tue 08:00*1 d 13 h early*') $forecast.detail
 Check 'redrawing the same reading 5 minutes later does not move the forecast' (
     (Get-PantheonForecast $sample $true ($noon + 300)).runsOut -eq '16:00') ''
 $sample.pace2hPartial = $true
 $short = Get-PantheonForecast $sample $true $noon
 Check 'short history marks the time, lead and hourly rate as estimates' (
-    $short.runsOut -eq '~16:00' -and $short.beforeReset -eq '~2 d 5 h' -and $short.detail -like '*~5.0%/h*Less than 2 h*') $short.detail
+    $short.runsOut -eq '~16:00' -and $short.beforeReset -eq '~2 d 5 h' -and $short.detail -like '*~5.00%/h*Less than 2 h*') $short.detail
 $sample.pace2h = 0
 Check 'a real zero from short history still marks its estimate' (
     (Get-PantheonForecast $sample $true $noon).runsOut -eq '~✅ lasts to reset') ''
@@ -403,7 +408,7 @@ Check 'a small positive lead warns even when it is under 1 h, without first roun
 $sample.pace2h = $null
 $missing = Get-PantheonForecast $sample $true $noon
 Check 'a missing short rate never borrows the known daily rate' (
-    $missing.runsOut -eq '—' -and $missing.beforeReset -eq '—' -and -not $missing.warning -and $missing.detail -like '*2 h · —*24 h*1.0%/h*') $missing.detail
+    $missing.runsOut -eq '—' -and $missing.beforeReset -eq '—' -and -not $missing.warning -and $missing.detail -like '*2 h · —*24 h*1.00%/h*') $missing.detail
 $sample.pace24h = $null
 $sample.weekly = 100
 $full = Get-PantheonForecast $sample $true $noon

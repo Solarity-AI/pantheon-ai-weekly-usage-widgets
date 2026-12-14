@@ -96,12 +96,13 @@ foreach ($width in 360, 1536, 2560) {
             Check 'the narrow header labels weekly use without shrinking the percentage' (
                 $nameLine.Children[1].Text -eq 'Weekly' -and $nameLine.Children[0].FontSize -ge 19) $nameLine.Children[1].Text
             $wrapPanel = [Windows.LogicalTreeHelper]::FindLogicalNode($wrapRow.Content, 'Reset').Parent.Parent
-            $wrapPairs = @($wrapPanel.Children | ForEach-Object { (@($_.Children | ForEach-Object { $_.Text }) -join ' ') })
+            $textOf = { param($tb) if ($tb.Inlines.Count -gt 1) { (@($tb.Inlines | ForEach-Object { $_.Text }) -join '') } else { $tb.Text } }
+            $wrapPairs = @($wrapPanel.Children | ForEach-Object { (@($_.Children | ForEach-Object { & $textOf $_ }) -join ' ') })
             $wrapSeat = $data.seats | Where-Object id -eq 'row-3'
             $pairRight = @($wrapPanel.Children | ForEach-Object { $_.TranslatePoint([Windows.Point]::new($_.ActualWidth, 0), $wrapRow).X } | Measure-Object -Maximum).Maximum
             Check 'the narrow row keeps recent use together and includes both forecast fields' (
                 ($wrapPairs -join ' | ') -eq ('Resets ' + (Format-PantheonTime $wrapSeat.reset 'ddd HH:mm') +
-                    ' | Score — | Last 6 h 0.0% 24 h 7.5% | Runs out ✅ lasts to reset | Before reset — | 5-hour 0%')) ($wrapPairs -join ' | ')
+                    ' | Score — | Last 6 h 0.00% 24 h 7.54% | Runs out ✅ lasts to reset | Before reset — | 5-hour 0.00%')) ($wrapPairs -join ' | ')
             Check 'the full forecast fits a narrow row with no sideways scroll' (
                 $pairRight -le $wrapRow.ActualWidth + 0.5 -and $script:UI.PantheonScroll.ScrollableWidth -eq 0 -and
                 @($wrapPanel.Children | ForEach-Object { $_.Children } | Where-Object { $_.ActualWidth + $_.Margin.Left + $_.Margin.Right + 0.5 -lt $_.DesiredSize.Width }).Count -eq 0) "$pairRight of $($wrapRow.ActualWidth)"
@@ -126,17 +127,18 @@ foreach ($width in 360, 1536, 2560) {
             Check "9 columns including the forecast after recent use at $width px" ($headers -eq 'ACCOUNT|WEEKLY|RESETS|LAST 6 H|LAST 24 H|RUNS OUT|BEFORE RESET|5-HOUR|SCORE') $headers
             $buttons = @($list.Children | Where-Object { $_ -is [Windows.Controls.Button] })
             $cell = { param($Row, [string]$Name) [Windows.LogicalTreeHelper]::FindLogicalNode($Row, $Name) }
+            $textOf = { param($tb) if ($tb.Inlines.Count -gt 1) { (@($tb.Inlines | ForEach-Object { $_.Text }) -join '') } else { $tb.Text } }
             $savedRow = ($buttons | Where-Object Tag -eq 'row-0').Content
             $zeroRow = ($buttons | Where-Object Tag -eq 'row-3').Content
             $endedRow = ($buttons | Where-Object Tag -eq 'row-1').Content
             $sessionRow = ($buttons | Where-Object Tag -eq 'row-2').Content
             Check "a redraw expires each window independently at $width px" (
-                (& $cell $endedRow 'Weekly').Text -eq '—' -and (& $cell $endedRow 'Session').Text -eq '—' -and
-                (& $cell $sessionRow 'Weekly').Text -eq '58%' -and (& $cell $sessionRow 'Session').Text -eq '—' -and
-                $expiredWeek.weekly -eq 78 -and $expiredSession.fiveHour -eq 9) (& $cell $sessionRow 'Weekly').Text
+                (& $textOf (& $cell $endedRow 'Weekly')) -eq '—' -and (& $textOf (& $cell $endedRow 'Session')) -eq '—' -and
+                (& $textOf (& $cell $sessionRow 'Weekly')) -eq '58.14%' -and (& $textOf (& $cell $sessionRow 'Session')) -eq '—' -and
+                $expiredWeek.weekly -eq 78.35 -and $expiredSession.fiveHour -eq 9.20) (& $textOf (& $cell $sessionRow 'Weekly'))
             $savedDetail = ((@((& $cell $savedRow 'Detail').Inlines) | ForEach-Object { $_.Text }) -join '').Replace([string][char]0x00A0, ' ')
             Check "saved weekly percentage keeps its age and omits pace at $width px" (
-                (& $cell $savedRow 'Weekly').Text -eq '87%' -and (& $cell $savedRow 'Weekly').Foreground -eq $frame.orange -and
+                (& $textOf (& $cell $savedRow 'Weekly')) -eq '99.72%' -and (& $cell $savedRow 'Weekly').Foreground -eq $frame.orange -and
                 $savedDetail -eq 'Studio · saved reading from 2h 0m ago' -and $savedDetail -notmatch 'pace|fast|close') $savedDetail
             $freshDetail = & $cell $zeroRow 'Detail'
             $freshText = ((@($freshDetail.Inlines) | ForEach-Object { $_.Text }) -join '').Replace([string][char]0x00A0, ' ')
@@ -144,10 +146,10 @@ foreach ($width in 360, 1536, 2560) {
             Check "a fresh row's sub-line holds machine, pace in its status colour and age, no reset, at $width px" (
                 $freshText -eq 'Studio · On pace · read 4m ago' -and $freshText -notmatch 'resets' -and $paceRun.Count -eq 1 -and
                 $paceRun[0].Foreground -eq (Get-PantheonFrame $theme.name).sub) $freshText
-            Check "missing and zero 5-hour readings stay distinct: a muted dash, a muted 0% at $width px" (
-                (& $cell $savedRow 'Session').Text -eq '—' -and (& $cell $zeroRow 'Session').Text -eq '0%' -and
+            Check "missing and zero 5-hour readings stay distinct: a muted dash, a muted 0.00% at $width px" (
+                (& $textOf (& $cell $savedRow 'Session')) -eq '—' -and (& $textOf (& $cell $zeroRow 'Session')) -eq '0.00%' -and
                 (& $cell $savedRow 'Session').Foreground -eq $frame.sub -and
-                (& $cell $zeroRow 'Session').Foreground -eq $frame.sub) (& $cell $zeroRow 'Session').Text
+                (& $cell $zeroRow 'Session').Foreground -eq $frame.sub) (& $textOf (& $cell $zeroRow 'Session'))
             # The Resets column (#505): each seat's own weekly reset in local time as "Fri 09:51", 16 DIP semibold in the
             # neutral text colour; a passed or unknown reset is a muted dash.
             $badResets = @($buttons | ForEach-Object {
@@ -184,8 +186,8 @@ foreach ($width in 360, 1536, 2560) {
                 (& $cell $zeroRow 'RunsOut').Text -eq '✅ lasts to reset' -and
                 (& $cell $sessionRow 'RunsOut').Text.StartsWith('~') -and (& $cell $sessionRow 'BeforeReset').Foreground -eq $frame.amber -and
                 (& $cell $savedRow 'RunsOut').Text -eq '—' -and (& $cell $endedRow 'BeforeReset').Text -eq '—') ''
-            # Last 6 h and Last 24 h: the points of the weekly limit used in the span, 1 decimal, neutral text (an
-            # amount, never a level colour); a 0.0% is muted; an unknown span is a muted dash that says why.
+            # Last 6 h and Last 24 h: the points of the weekly limit used in the span, 2 decimals, neutral text (an
+            # amount, never a level colour); a 0.00% is muted; an unknown span is a muted dash that says why; whole-percent sources carry ≈.
             $kronosRow = ($buttons | Where-Object { (& $cell $_.Content 'Account').Text -eq 'Kronos' }).Content
             $levelBrushes = @($frame.green, $frame.amber, $frame.orange, $frame.red)
             $recentBad = @($buttons | ForEach-Object {
@@ -193,29 +195,34 @@ foreach ($width in 360, 1536, 2560) {
                 $live = $_.Tag -ne 'row-0' -and $_.Tag -ne 'row-1'
                 foreach ($pair in @(@('Last6h', $seat.last6h), @('Last24h', $seat.last24h))) {
                     $c = & $cell $_.Content $pair[0]
+                    $shown = & $textOf $c
                     $value = if ($live) { $pair[1] }
-                    $want = if ($null -eq $value) { '—' } else { ([double]$value).ToString('0.0', [Globalization.CultureInfo]::InvariantCulture) + '%' }
+                    $want = if ($null -eq $value) { '—' } else { ([double]$value).ToString('0.00', [Globalization.CultureInfo]::InvariantCulture) + '%' + $(if ($seat.weeklyWhole) { ([string][char]0x2009) + [char]0x2248 } else { '' }) }
                     $brush = if ($null -eq $value -or $value -eq 0) { $frame.sub } else { $frame.fg }
-                    if ($c.Text -ne $want -or $c.Foreground -ne $brush -or $c.Foreground -in $levelBrushes -or -not $c.ToolTip -or
-                        ($null -ne $value -and $c.Text -notmatch '^\d+\.\d%$')) { "$($_.Tag) $($pair[0]) $($c.Text)" }
+                    if ($shown -ne $want -or $c.Foreground -ne $brush -or $c.Foreground -in $levelBrushes -or -not $c.ToolTip -or
+                        ($null -ne $value -and $shown -notmatch '^\d+\.\d{2}%(\u2009\u2248)?$')) { "$($_.Tag) $($pair[0]) $shown vs $want" }
                 } })
-            Check "each row shows its last 6 and 24 hours as 1-decimal shares in neutral text at $width px" ($recentBad.Count -eq 0) ($recentBad -join ', ')
-            Check "a 0.0% and an unknown span stay distinct, and the dash says why, at $width px" (
-                (& $cell $zeroRow 'Last6h').Text -eq '0.0%' -and (& $cell $zeroRow 'Last24h').Text -eq '7.5%' -and
-                (& $cell $kronosRow 'Last6h').Text -eq '2.6%' -and (& $cell $kronosRow 'Last24h').Text -eq '—' -and
+            Check "each row shows its last 6 and 24 hours as 2-decimal shares in neutral text at $width px" ($recentBad.Count -eq 0) ($recentBad -join ', ')
+            $approxSuffix = ([string][char]0x2009) + [char]0x2248
+            Check "a 0.00%, whole-percent ≈ and an unknown span stay distinct, and tooltips say why, at $width px" (
+                (& $textOf (& $cell $zeroRow 'Last6h')) -eq '0.00%' -and (& $textOf (& $cell $zeroRow 'Last24h')) -eq '7.54%' -and
+                (& $textOf (& $cell $kronosRow 'Weekly')) -eq ('34.00%' + $approxSuffix) -and
+                (& $cell $kronosRow 'Weekly').ToolTip -eq 'source reports whole percent' -and
+                (& $textOf (& $cell $kronosRow 'Last6h')) -eq ('3.00%' + $approxSuffix) -and (& $textOf (& $cell $kronosRow 'Last24h')) -eq '—' -and
+                (& $cell $kronosRow 'Last6h').ToolTip -like '*source reports whole percent*' -and
                 (& $cell $kronosRow 'Last24h').ToolTip -like 'Readings for this limit start less than 24 h ago*' -and
-                (& $cell $zeroRow 'Last24h').ToolTip -eq '7.5% of the weekly limit used in the last 24 hours') (& $cell $kronosRow 'Last24h').ToolTip
+                (& $cell $zeroRow 'Last24h').ToolTip -eq '7.54% of the weekly limit used in the last 24 hours') (& $cell $kronosRow 'Last6h').ToolTip
             Check "a saved or ended week shows no recent use, only a dash with the reason, at $width px" (
-                (& $cell $savedRow 'Last6h').Text -eq '—' -and (& $cell $savedRow 'Last24h').Text -eq '—' -and
-                (& $cell $endedRow 'Last6h').Text -eq '—' -and (& $cell $savedRow 'Last6h').ToolTip -like 'No current reading*' -and
-                $saved.last6h -eq 9.4 -and $expiredWeek.last24h -eq 18.6) (& $cell $savedRow 'Last6h').ToolTip
+                (& $textOf (& $cell $savedRow 'Last6h')) -eq '—' -and (& $textOf (& $cell $savedRow 'Last24h')) -eq '—' -and
+                (& $textOf (& $cell $endedRow 'Last6h')) -eq '—' -and (& $cell $savedRow 'Last6h').ToolTip -like 'No current reading*' -and
+                $saved.last6h -eq 9.42 -and $expiredWeek.last24h -eq 18.62) (& $cell $savedRow 'Last6h').ToolTip
             $poolRows = @($buttons | Where-Object { (& $cell $_.Content 'Account').Text -like 'Hyperion*' })
-            Check "each Hyperion pool keeps its weekly percentage at $width px" (
-                $poolRows.Count -eq 2 -and (& $cell $poolRows[0].Content 'Weekly').Text -eq '34%' -and
-                (& $cell $poolRows[1].Content 'Weekly').Text -eq '30%') $poolRows.Count
-            Check "each Hyperion pool shows its own last 6 and 24 hours at $width px" (
-                (& $cell $poolRows[0].Content 'Last6h').Text -eq '3.2%' -and (& $cell $poolRows[0].Content 'Last24h').Text -eq '11.0%' -and
-                (& $cell $poolRows[1].Content 'Last6h').Text -eq '1.5%' -and (& $cell $poolRows[1].Content 'Last24h').Text -eq '8.7%') (& $cell $poolRows[0].Content 'Last6h').Text
+            Check "each Hyperion pool keeps its 2-decimal weekly percentage at $width px" (
+                $poolRows.Count -eq 2 -and (& $textOf (& $cell $poolRows[0].Content 'Weekly')) -eq '39.25%' -and
+                (& $textOf (& $cell $poolRows[1].Content 'Weekly')) -eq '30.64%') $poolRows.Count
+            Check "each Hyperion pool shows its own 2-decimal last 6 and 24 hours at $width px" (
+                (& $textOf (& $cell $poolRows[0].Content 'Last6h')) -eq '3.24%' -and (& $textOf (& $cell $poolRows[0].Content 'Last24h')) -eq '11.08%' -and
+                (& $textOf (& $cell $poolRows[1].Content 'Last6h')) -eq '1.52%' -and (& $textOf (& $cell $poolRows[1].Content 'Last24h')) -eq '8.73%') (& $textOf (& $cell $poolRows[0].Content 'Last6h'))
             $poolResets = @($poolRows | ForEach-Object { $seat = $data.seats | Where-Object id -eq $_.Tag
                 ,@((& $cell $_.Content 'Reset').Text, (Format-PantheonTime $seat.reset 'ddd HH:mm')) })
             Check "each Hyperion pool shows its own pool's weekly reset at $width px" (
@@ -319,12 +326,13 @@ foreach ($width in 360, 1536, 2560) {
                 foreach ($run in @((& $cell $row 'Detail').Inlines)) { if ($run.Foreground -eq $frame.red) { "$($_.Tag) pace" } }
             })
             Check "no red on the overview while no limit is reached at $width px" ($reds.Count -eq 0) ($reds -join ', ')
-            # Every share is in its level colour (a 0% or a dash muted); only "Too fast" and "Cutting close" are amber words.
+            # Every share is in its level colour (a 0.00% or a dash muted); only "Too fast" and "Cutting close" are amber words.
             $offRamp = @($buttons | ForEach-Object {
                 $row = $_.Content
                 foreach ($name in 'Weekly','Session') {
                     $c = & $cell $row $name
-                    $want = if ($c.Text -in '—', '0%') { $frame.sub } else { Get-PantheonLevelBrush (Get-PantheonLevel ([double]$c.Text.TrimEnd('%'))) $theme }
+                    $raw = (& $textOf $c) -replace ('\u2009\u2248$'), ''
+                    $want = if ($raw -in '—', '0.00%') { $frame.sub } else { Get-PantheonLevelBrush (Get-PantheonLevel ([double]::Parse($raw.TrimEnd('%'), [Globalization.CultureInfo]::InvariantCulture))) $theme }
                     if ($c.Foreground -ne $want) { "$($_.Tag) $name" }
                 }
             })
@@ -362,17 +370,19 @@ Check 'a 0% share and a missing one are muted; the score follows its 80/50 bands
 $savedCulture = [Threading.Thread]::CurrentThread.CurrentCulture
 [Threading.Thread]::CurrentThread.CurrentCulture = [Globalization.CultureInfo]::GetCultureInfo('tr-TR')
 $recentKnown = New-PantheonRecentUse 12.44 '' '6 hours' $theme
-$recentWhole = New-PantheonRecentUse 30 '' '24 hours' $theme
+$recentWhole = New-PantheonRecentUse 30 '' '24 hours' $theme 16 $true
 [Threading.Thread]::CurrentThread.CurrentCulture = $savedCulture
 $recentZero = New-PantheonRecentUse 0 '' '6 hours' $theme
 $recentUnknown = New-PantheonRecentUse $null 'No reading within 30 min of 24 h ago, so the use over 24 h is unknown.' '24 hours' $theme
 $recentBare = New-PantheonRecentUse $null '' '6 hours' $theme
-Check 'recent use reads "12.4%" with a point on every PC, 1 decimal always, in neutral text' (
-    $recentKnown.Text -eq '12.4%' -and $recentWhole.Text -eq '30.0%' -and $recentKnown.Foreground -eq $darkFrame.fg -and
+$recentWholeText = (@($recentWhole.Inlines | ForEach-Object { $_.Text }) -join '')
+Check 'recent use reads "12.44%" with a point on every PC, 2 decimals always, in neutral text, with ≈ when whole-percent' (
+    $recentKnown.Text -eq '12.44%' -and $recentWholeText -eq ('30.00%' + [char]0x2009 + [char]0x2248) -and
+    $recentWhole.ToolTip -like '*source reports whole percent*' -and $recentKnown.Foreground -eq $darkFrame.fg -and
     $recentKnown.FontWeight -eq [Windows.FontWeights]::Bold -and $recentKnown.FontSize -eq 16 -and
-    $recentKnown.ToolTip -eq '12.4% of the weekly limit used in the last 6 hours') "$($recentKnown.Text) / $($recentWhole.Text)"
-Check 'recent use: a 0.0% is muted, an unknown span is a muted dash with its reason, never a 0' (
-    $recentZero.Text -eq '0.0%' -and $recentZero.Foreground -eq $darkFrame.sub -and
+    $recentKnown.ToolTip -eq '12.44% of the weekly limit used in the last 6 hours') "$($recentKnown.Text) / $recentWholeText"
+Check 'recent use: a 0.00% is muted, an unknown span is a muted dash with its reason, never a 0' (
+    $recentZero.Text -eq '0.00%' -and $recentZero.Foreground -eq $darkFrame.sub -and
     $recentUnknown.Text -eq '—' -and $recentUnknown.Foreground -eq $darkFrame.sub -and $recentUnknown.ToolTip -like 'No reading within 30 min*' -and
     $recentBare.Text -eq '—' -and $recentBare.ToolTip -eq 'The use over the last 6 hours is unknown.') "$($recentZero.Text) / $($recentUnknown.ToolTip)"
 $unknownReset = New-PantheonReset ([pscustomobject]@{ reset = $null }) $theme (ConvertTo-Unix $clock)

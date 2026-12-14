@@ -14,17 +14,17 @@
     $now = [DateTime]::UtcNow
     $epoch = [long](ConvertTo-Unix $now)
     $settings = @{ alerts = $true; alert_at = @(25, 10); snooze_until = 0 }
-    $alpha = @{ id = 'a'; name = 'Alpha'; weekly = 75; lastRead = $epoch; reset = $epoch + 172800; stale = $false }
-    $beta = $alpha.Clone(); $beta.id = 'b/pool'; $beta.name = 'Beta'; $beta.weekly = 94
+    $alpha = @{ id = 'a'; name = 'Alpha'; weekly = 75.42; weeklyWhole = $false; lastRead = $epoch; reset = $epoch + 172800; stale = $false }
+    $beta = $alpha.Clone(); $beta.id = 'b/pool'; $beta.name = 'Beta'; $beta.weekly = 94; $beta.weeklyWhole = $true
     $data = @{ status = 'ok'; seats = @($alpha, $beta) }
     $sent = @{}
     $due = @(Get-PantheonAlerts $data $settings $sent $now)
-    Check 'each seat crossing a threshold at the same reset has its own alert' ($due.Count -eq 2 -and $due[0].title -like 'Alpha*75%*' -and $due[1].title -like 'Beta*94%*') ($due.title -join ', ')
+    Check 'each seat crossing a threshold at the same reset has its own alert' ($due.Count -eq 2 -and $due[0].title -like 'Alpha*75.42%*' -and $due[0].title -notlike '*≈*' -and $due[1].title -like 'Beta*94.00% ≈*' -and $due[1].text -like '*Source reports whole percent.*') ($due.title -join ', ')
     foreach ($alert in $due) { foreach ($key in $alert.keys) { $sent[$key] = $epoch } }
     Check 'the same readings do not alert twice' (@(Get-PantheonAlerts $data $settings $sent $now).Count -eq 0) ''
-    $alpha.weekly = 90
+    $alpha.weekly = 90.25
     $due = @(Get-PantheonAlerts $data $settings $sent $now)
-    Check 'a second threshold alerts only for the seat that just crossed it' ($due.Count -eq 1 -and $due[0].title -like 'Alpha*90%*') ($due.title -join ', ')
+    Check 'a second threshold alerts only for the seat that just crossed it' ($due.Count -eq 1 -and $due[0].title -like 'Alpha*90.25%*') ($due.title -join ', ')
     $alpha.lastRead = $epoch - 1801
     $beta.stale = $true
     Check 'outdated and unreadable seats never send alerts' (@(Get-PantheonAlerts $data $settings @{} $now).Count -eq 0) ''

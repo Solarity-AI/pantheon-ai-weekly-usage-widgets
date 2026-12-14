@@ -59,7 +59,21 @@ foreach ($width in 360, 1536, 2560) {
         $gap = $rootPanel.ActualHeight - $bottom
         Check "$kind footer stays on screen at $width px" ($gap -ge 0 -and $gap -le 40) $gap
         if ($kind -eq 'details') {
+            $seat = $data.seats | Where-Object id -eq $script:PantheonSelected
+            $detail = [Windows.LogicalTreeHelper]::FindLogicalNode($script:UI.HeroLines, 'ForecastDetail')
+            $forecast = Get-PantheonForecast $seat $true (ConvertTo-Unix $clock)
+            Check "tapping a seat shows its 2 h and 24 h forecasts at $width px" (
+                $detail.Text -eq $forecast.detail -and $detail.Text -match '24 h' -and $detail.Text -match '2 h' -and
+                $detail.FontSize -ge 16 -and $detail.TextWrapping -eq 'Wrap') $detail.Text
+            if ($width -eq 360) {
+                Check 'the narrow detail keeps the forecast above the chart and the score below it' (
+                    $script:UI.PantheonScoreHost.Children.Count -eq 1 -and
+                    $script:UI.RightCol.Children.IndexOf($script:UI.PantheonScoreHost) -gt $script:UI.RightCol.Children.IndexOf($script:UI.ChartPanel) -and
+                    $script:UI.HeroLines.Children[-1].Text -like 'Pace this week*') $script:UI.HeroLines.Children[-1].Text
+            }
             if ($width -ge 1536) {
+                Check "a weekly pace warning matches the overview's amber at $width px" (
+                    $script:UI.PaceBox.Background -eq $theme.pace.amber.bg -and $script:UI.PaceStatus.Foreground -eq $frame.amber) $script:UI.PaceStatus.Text
                 $days = $script:UI.ChartDays
                 $viewer = $script:UI.PantheonDetailScroll
                 $labelBottom = $days.TranslatePoint([Windows.Point]::new(0, $days.ActualHeight), $viewer).Y
@@ -76,20 +90,21 @@ foreach ($width in 360, 1536, 2560) {
                 $null -eq $script:UI.PaceBarHost.Child) $limit.Children.Count
         } elseif ($width -eq 360) {
             Check 'all account fields scroll within the narrow work area' ($script:UI.PantheonScroll.ScrollableHeight -gt 0) $script:UI.PantheonScroll.ScrollableHeight
-            # Under the name: the reset, then the last 6 and 24 hours' use together on 1 line, then the 5-hour share and
-            # the score; each label stays with its value and nothing reaches past the row.
+            # Under the name each metric keeps its label and fits inside the row.
             $wrapRow = @($script:UI.PantheonScroll.Content.Children | Where-Object { $_ -is [Windows.Controls.Button] -and $_.Tag -eq 'row-3' })[0]
+            $nameLine = [Windows.LogicalTreeHelper]::FindLogicalNode($wrapRow.Content, 'Weekly').Parent
+            Check 'the narrow header labels weekly use without shrinking the percentage' (
+                $nameLine.Children[1].Text -eq 'Weekly' -and $nameLine.Children[0].FontSize -ge 19) $nameLine.Children[1].Text
             $wrapPanel = [Windows.LogicalTreeHelper]::FindLogicalNode($wrapRow.Content, 'Reset').Parent.Parent
             $wrapPairs = @($wrapPanel.Children | ForEach-Object { (@($_.Children | ForEach-Object { $_.Text }) -join ' ') })
             $wrapSeat = $data.seats | Where-Object id -eq 'row-3'
             $pairRight = @($wrapPanel.Children | ForEach-Object { $_.TranslatePoint([Windows.Point]::new($_.ActualWidth, 0), $wrapRow).X } | Measure-Object -Maximum).Maximum
-            Check 'the narrow row lists the last 6 and 24 hours together right after Resets, then 5-hour and Score' (
-                ($wrapPairs -join ' | ') -eq ('Resets ' + (Format-PantheonTime $wrapSeat.reset 'ddd HH:mm') + ' | Last 6 h 0.0% 24 h 7.5% | 5-hour 0% | Score —')) ($wrapPairs -join ' | ')
-            $wrapTops = @($wrapPanel.Children | ForEach-Object { [Math]::Round($_.TranslatePoint([Windows.Point]::new(0, 0), $wrapPanel).Y) })
-            Check 'the narrow row takes 3 lines for its values (reset; last 6 and 24 hours; 5-hour and score), none cut' (
+            Check 'the narrow row keeps recent use together and includes both forecast fields' (
+                ($wrapPairs -join ' | ') -eq ('Resets ' + (Format-PantheonTime $wrapSeat.reset 'ddd HH:mm') +
+                    ' | Score — | Last 6 h 0.0% 24 h 7.5% | Runs out ✅ lasts to reset | Before reset — | 5-hour 0%')) ($wrapPairs -join ' | ')
+            Check 'the full forecast fits a narrow row with no sideways scroll' (
                 $pairRight -le $wrapRow.ActualWidth + 0.5 -and $script:UI.PantheonScroll.ScrollableWidth -eq 0 -and
-                $wrapTops[0] -lt $wrapTops[1] -and $wrapTops[1] -lt $wrapTops[2] -and $wrapTops[2] -eq $wrapTops[3] -and
-                @($wrapPanel.Children | ForEach-Object { $_.Children } | Where-Object { $_.ActualWidth + $_.Margin.Left + $_.Margin.Right + 0.5 -lt $_.DesiredSize.Width }).Count -eq 0) "$pairRight of $($wrapRow.ActualWidth), tops $($wrapTops -join ',')"
+                @($wrapPanel.Children | ForEach-Object { $_.Children } | Where-Object { $_.ActualWidth + $_.Margin.Left + $_.Margin.Right + 0.5 -lt $_.DesiredSize.Width }).Count -eq 0) "$pairRight of $($wrapRow.ActualWidth)"
             # A narrow sub-line breaks before the age, so no line ends in a dangling " · "; the reset moved to its own
             # place on the line with the 5-hour share and score (#505).
             $narrowRow = @($script:UI.PantheonScroll.Content.Children | Where-Object { $_ -is [Windows.Controls.Button] -and $_.Tag -eq 'row-3' })[0]
@@ -108,7 +123,7 @@ foreach ($width in 360, 1536, 2560) {
         } else {
             $list = $script:UI.PantheonScroll.Content
             $headers = ($list.Children[0].Children | ForEach-Object { $_.Text }) -join '|'
-            Check "7 columns, Last 6 h and Last 24 h right after Resets, at $width px" ($headers -eq 'ACCOUNT|WEEKLY|RESETS|LAST 6 H|LAST 24 H|5-HOUR|SCORE') $headers
+            Check "9 columns including the forecast after recent use at $width px" ($headers -eq 'ACCOUNT|WEEKLY|RESETS|LAST 6 H|LAST 24 H|RUNS OUT|BEFORE RESET|5-HOUR|SCORE') $headers
             $buttons = @($list.Children | Where-Object { $_ -is [Windows.Controls.Button] })
             $cell = { param($Row, [string]$Name) [Windows.LogicalTreeHelper]::FindLogicalNode($Row, $Name) }
             $savedRow = ($buttons | Where-Object Tag -eq 'row-0').Content
@@ -152,6 +167,23 @@ foreach ($width in 360, 1536, 2560) {
                 @($numbers | Where-Object { $_.TextAlignment -eq 'Right' }).Count -eq 6 -and
                 @($numbers[0, 2, 3, 4, 5] | Where-Object { $_.FontWeight -ne [Windows.FontWeights]::Bold }).Count -eq 0 -and
                 $numbers[0].FontSize -gt $numbers[2].FontSize -and @($numbers[2..5] | Where-Object { $_.FontSize -ne 16 }).Count -eq 0) ($numbers.FontSize -join ',')
+            $badForecasts = @(foreach ($button in $buttons) {
+                $seat = $data.seats | Where-Object id -eq $button.Tag
+                $fresh = $button.Tag -notin 'row-0','row-1'
+                $forecast = Get-PantheonForecast $seat $fresh (ConvertTo-Unix $clock)
+                $run = & $cell $button.Content 'RunsOut'
+                $lead = & $cell $button.Content 'BeforeReset'
+                $expectedBrush = if ($forecast.warning) { $frame.amber } else { $frame.sub }
+                if ($run.Text -ne $forecast.runsOut -or $lead.Text -ne $forecast.beforeReset -or
+                    $run.FontSize -lt 16 -or $lead.FontSize -lt 16 -or $lead.Foreground -ne $expectedBrush -or
+                    $run.ToolTip -ne $forecast.detail -or $lead.ToolTip -ne $forecast.detail) { $button.Tag }
+            })
+            Check "every forecast cell matches its seat, hover detail and warning colour at $width px" (
+                $badForecasts.Count -eq 0) ($badForecasts -join ', ')
+            Check "idle, short-history and expired rows have distinct forecasts at $width px" (
+                (& $cell $zeroRow 'RunsOut').Text -eq '✅ lasts to reset' -and
+                (& $cell $sessionRow 'RunsOut').Text.StartsWith('~') -and (& $cell $sessionRow 'BeforeReset').Foreground -eq $frame.amber -and
+                (& $cell $savedRow 'RunsOut').Text -eq '—' -and (& $cell $endedRow 'BeforeReset').Text -eq '—') ''
             # Last 6 h and Last 24 h: the points of the weekly limit used in the span, 1 decimal, neutral text (an
             # amount, never a level colour); a 0.0% is muted; an unknown span is a muted dash that says why.
             $kronosRow = ($buttons | Where-Object { (& $cell $_.Content 'Account').Text -eq 'Kronos' }).Content
@@ -212,9 +244,7 @@ foreach ($width in 360, 1536, 2560) {
                 $script:UI.Card.BorderBrush -is [Windows.Media.LinearGradientBrush] -and $script:UI.Card.BorderThickness.Left -eq 1.5 -and
                 $rimStops[0] -eq '22D3EE' -and $rimStops[-1] -eq 'FB923C' -and $rimStops.Count -ge 5 -and
                 $script:UI.Card.CornerRadius.TopLeft -eq 16) ($rimStops -join ',')
-            # Fourth design pass (#464): the account column fits its content plus 48 px, the 6 value columns are
-            # equal and share the rest of the width (#457: no content gap over 160 px), the arrow ends at the row's right edge,
-            # and the list fills the card.
+            # Measure each column's content and keep the same gap between adjacent value blocks.
             $grid = $list.Children[0]
             $defs = @($grid.ColumnDefinitions | ForEach-Object { $_.ActualWidth })
             $identityWidths = @($buttons | ForEach-Object {
@@ -225,8 +255,8 @@ foreach ($width in 360, 1536, 2560) {
                 [Math]::Abs($defs[0] - [Math]::Ceiling($longest + 48 / ($script:PantheonScale * $layout.zoom))) -le 1) "$($defs[0]) for $longest"
             $arrowRight = @($buttons | ForEach-Object { $a = & $cell $_.Content 'Arrow'
                 $a.TranslatePoint([Windows.Point]::new($a.ActualWidth, 0), $grid).X } | Measure-Object -Minimum).Minimum
-            Check "the 6 value columns are equal and the arrow ends at the row's right edge at $width px" (
-                $defs.Count -eq 8 -and @(2..6 | Where-Object { [Math]::Abs($defs[$_] - $defs[1]) -ge 0.5 }).Count -eq 0 -and $defs[7] -ge 24 -and
+            Check "the forecast has room for its text and the arrow ends at the row's right edge at $width px" (
+                $defs.Count -eq 10 -and $defs[5] -gt $defs[1] -and $defs[-1] -ge 24 -and
                 [Math]::Abs(($defs | Measure-Object -Sum).Sum - $grid.ActualWidth) -lt 1 -and
                 [Math]::Abs($arrowRight - $grid.ActualWidth) -le 1) ($defs -join ',')
             # The rows' rules run from edge to edge of the card: no outer margin passes 48 screen pixels (the card's
@@ -245,29 +275,28 @@ foreach ($width in 360, 1536, 2560) {
                 ,@(($boxes | ForEach-Object { $_[0] } | Measure-Object -Minimum).Minimum, ($boxes | ForEach-Object { $_[1] } | Measure-Object -Maximum).Maximum) }
             $accountEnd = @($buttons | ForEach-Object { $w = & $cell $_.Content 'Who'
                 $w.TranslatePoint([Windows.Point]::new(0, 0), $grid).X + $w.DesiredSize.Width } | Measure-Object -Maximum).Maximum
-            $spans = @((& $extent 'Weekly'), (& $extent 'Reset'), (& $extent 'Last6h'), (& $extent 'Last24h'), (& $extent 'Session'), (& $extent 'Score'), (& $extent 'Arrow'))
-            # Each header ends exactly on its values' right edge (#457), and the account text, the 6 value blocks and
+            $spans = @((& $extent 'Weekly'), (& $extent 'Reset'), (& $extent 'Last6h'), (& $extent 'Last24h'), (& $extent 'RunsOut'), (& $extent 'BeforeReset'), (& $extent 'Session'), (& $extent 'Score'), (& $extent 'Arrow'))
+            # Each header ends exactly on its values' right edge (#457), and the account text, the 8 value blocks and
             # their headers sit at most 160 screen pixels apart.
-            $heads = @($grid.Children | Where-Object { [Windows.Controls.Grid]::GetColumn($_) -in 1..6 } |
+            $heads = @($grid.Children | Where-Object { [Windows.Controls.Grid]::GetColumn($_) -in 1..8 } |
                 Sort-Object { [Windows.Controls.Grid]::GetColumn($_) } | ForEach-Object {
                     $x = $_.TranslatePoint([Windows.Point]::new(0, 0), $grid).X; ,@($x, ($x + $_.ActualWidth)) })
-            $headOff = @(0..5 | ForEach-Object { [Math]::Round(($heads[$_][1] - $spans[$_][1]) * $toScreen, 1) })
+            $headOff = @(0..7 | ForEach-Object { [Math]::Round(($heads[$_][1] - $spans[$_][1]) * $toScreen, 1) })
             Check "each column header ends exactly on its values' right edge at $width px" (
-                $heads.Count -eq 6 -and @($headOff | Where-Object { [Math]::Abs($_) -gt 0.5 }).Count -eq 0) ('header minus values ' + ($headOff -join ', ') + ' px')
-            $blockLeft = @(0..5 | ForEach-Object { [Math]::Min($heads[$_][0], $spans[$_][0]) })
-            $wideGaps = @(($blockLeft[0] - $accountEnd)) + @(1..5 | ForEach-Object { $blockLeft[$_] - $spans[$_ - 1][1] }) |
+                $heads.Count -eq 8 -and @($headOff | Where-Object { [Math]::Abs($_) -gt 0.5 }).Count -eq 0) ('header minus values ' + ($headOff -join ', ') + ' px')
+            $blockLeft = @(0..7 | ForEach-Object { [Math]::Min($heads[$_][0], $spans[$_][0]) })
+            $wideGaps = @(($blockLeft[0] - $accountEnd)) + @(1..7 | ForEach-Object { $blockLeft[$_] - $spans[$_ - 1][1] }) |
                 ForEach-Object { [Math]::Round($_ * $toScreen) }
             Check "no 2 adjacent columns' content sits over 160 px apart at $width px" (
                 @($wideGaps | Where-Object { $_ -gt 160 }).Count -eq 0) ('gaps ' + ($wideGaps -join ', ') + ' px')
-            $gaps = @(($spans[0][0] - $accountEnd)) + @(1..6 | ForEach-Object { $spans[$_][0] - $spans[$_ - 1][1] }) |
+            $gaps = @(($spans[0][0] - $accountEnd)) + @(1..8 | ForEach-Object { $spans[$_][0] - $spans[$_ - 1][1] }) |
                 ForEach-Object { [Math]::Round($_ * $toScreen) }
-            # The value blocks are spread evenly: their centres sit 1 column width apart, and no content touches.
-            $centres = @($spans[0..5] | ForEach-Object { ($_[0] + $_[1]) / 2 })
-            Check "the value columns spread evenly over the width, no content touching, at $width px" (
+            $betweenValues = @($gaps[1..7] | Measure-Object -Minimum -Maximum)[0]
+            Check "value columns give each pair of neighbours equal breathing room at $width px" (
                 @($gaps | Where-Object { $_ -lt 8 }).Count -eq 0 -and
-                @(1..5 | Where-Object { [Math]::Abs(($centres[$_] - $centres[$_ - 1]) - $defs[1]) -gt 4 }).Count -eq 0) ('content gaps ' + ($gaps -join ', ') + ' px')
+                $betweenValues.Maximum - $betweenValues.Minimum -le 2) ('content gaps ' + ($gaps -join ', ') + ' px')
             $cut = @($buttons | ForEach-Object { $row = $_.Content
-                foreach ($name in 'Account', 'Weekly', 'Reset', 'Last6h', 'Last24h', 'Session', 'Score') { $e = & $cell $row $name
+                foreach ($name in 'Account', 'Weekly', 'Reset', 'Last6h', 'Last24h', 'RunsOut', 'BeforeReset', 'Session', 'Score') { $e = & $cell $row $name
                     $e.Measure([Windows.Size]::new([double]::PositiveInfinity, [double]::PositiveInfinity))
                     if ($e.DesiredSize.Width -gt $e.ActualWidth + 0.5) { "$($_.Tag) $name" } } })
             Check "no name or value is cut at $width px" ($cut.Count -eq 0) ($cut -join ', ')
@@ -286,7 +315,7 @@ foreach ($width in 360, 1536, 2560) {
                 $script:UI.FooterText.Foreground -eq $frame.sub) ([string]$script:UI.FooterText.Foreground)
             $reds = @($buttons | ForEach-Object {
                 $row = $_.Content
-                foreach ($name in 'Weekly','Reset','Last6h','Last24h','Session','Score') { if ((& $cell $row $name).Foreground -eq $frame.red) { "$($_.Tag) $name" } }
+                foreach ($name in 'Weekly','Reset','Last6h','Last24h','RunsOut','BeforeReset','Session','Score') { if ((& $cell $row $name).Foreground -eq $frame.red) { "$($_.Tag) $name" } }
                 foreach ($run in @((& $cell $row 'Detail').Inlines)) { if ($run.Foreground -eq $frame.red) { "$($_.Tag) pace" } }
             })
             Check "no red on the overview while no limit is reached at $width px" ($reds.Count -eq 0) ($reds -join ', ')

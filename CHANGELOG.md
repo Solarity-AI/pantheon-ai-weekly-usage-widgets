@@ -4,6 +4,10 @@ Each release is listed here, newest first. The version is `$script:Version` in `
 
 ## Unreleased
 
+## 1.24.0 (2026-12-14)
+
+**Added (Windows):** Runs out and Before reset show when a weekly limit will run out at the last 2 hours’ pace and how early that is. Hover over either value or open the account to compare the 24-hour pace.
+
 ## 1.23.0 (2026-12-14)
 
 **Added (Windows):** the overview has 2 new columns after Resets, "Last 6 h" and "Last 24 h": how much of each account's weekly limit was used in the last 6 and 24 hours ("12.4%"), each Antigravity pool with its own. A span that cannot be measured yet shows a dash whose tooltip says why, never 0.

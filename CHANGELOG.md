@@ -4,6 +4,10 @@ Each release is listed here, newest first. The version is `$script:Version` in `
 
 ## Unreleased
 
+## 1.26.0 (2026-12-14)
+
+**Added (Windows):** the overview ends with a new "Reset" column showing each account's redeemable on-demand weekly resets (`1` in green when available, `–` when none or unsupported by the vendor, `?` when unreadable), with expiration and source in the tooltip and seat detail view.
+
 ## 1.25.0 (2026-12-14)
 
 **Changed (Windows):** every percentage and hourly rate in the taskbar pill, overview, seat detail, chart, tooltips and alerts now shows exactly 2 decimal places (such as `99.72%` and `2.52%/h`). Sources that only report whole-percent integers show a small `≈` marker with the tooltip "source reports whole percent".

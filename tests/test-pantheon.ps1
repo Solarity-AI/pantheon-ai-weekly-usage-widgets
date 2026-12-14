@@ -103,6 +103,28 @@ Check 'a saved row has no recent use: both spans unknown with the reason' (
 Check 'a malformed recent-use value is unknown, a large one is kept to 2 decimals' (
     $null -eq (Get-PantheonRecentUse 'bad') -and $null -eq (Get-PantheonRecentUse $true) -and $null -eq (Get-PantheonRecentUse (-1)) -and
     $null -eq (Get-PantheonRecentUse $null) -and (Get-PantheonRecentUse 104.264) -eq 104.26) (Get-PantheonRecentUse 104.264)
+
+# Redeemable on-demand weekly resets: propagate available count + expiry + source, unsupported for Antigravity/Grok, unreadable fallback.
+$resetExp = At 864000
+$resetCodex = Reading 'station-a' 'codex' 30 @((Window 'Week' 'weekly' 1)) $null
+$resetCodex | Add-Member -NotePropertyName redeemableResets -NotePropertyValue ([pscustomobject]@{
+    status='available'; count=1; expiresAt=$resetExp; source='Codex wham/rate-limit-reset-credits'
+})
+$resetClaude = Reading 'station-a' 'claude' 30 @((Window 'Week' 'weekly' 40)) $null
+$resetClaude | Add-Member -NotePropertyName redeemableResets -NotePropertyValue ([pscustomobject]@{
+    status='available'; count=0; expiresAt=$null; source='Claude api/oauth/usage (cedar_ember)'
+})
+$resetRows = @(Get-PantheonRows $seats @($resetCodex, $resetClaude) @() $now $false)
+$resetBeta = $resetRows | Where-Object id -eq 'beta'
+$resetAlpha = $resetRows | Where-Object id -eq 'alpha'
+$resetDual = $resetRows | Where-Object id -eq 'dual:gemini'
+$resetNew = $resetRows | Where-Object id -eq 'new'
+Check 'redeemable resets propagate count, expiry, source, unsupported vendor and unreadable defaults' (
+    $resetBeta.redeemableResets.status -eq 'available' -and $resetBeta.redeemableResets.count -eq 1 -and
+    $resetBeta.redeemableResets.expiresAt -eq ($now + 864000) -and $resetBeta.redeemableResets.source -eq 'Codex wham/rate-limit-reset-credits' -and
+    $resetAlpha.redeemableResets.status -eq 'available' -and $resetAlpha.redeemableResets.count -eq 0 -and
+    $resetDual.redeemableResets.status -eq 'unsupported' -and $resetDual.redeemableResets.count -eq 0 -and
+    $resetNew.redeemableResets.status -eq 'unreadable' -and $null -eq $resetNew.redeemableResets.count) ($resetBeta.redeemableResets.status)
 # The forecast uses the rate from the same weekly pool as the displayed share. Older servers send none.
 $recentReadings[2].windows[0] | Add-Member -NotePropertyMembers @{pace2h=0; pace2hPartial=$true; pace24h=$null}
 $recentReadings[2].windows[1] | Add-Member -NotePropertyMembers @{pace2h=0.0048; pace2hPartial=$false; pace24h=1.25}

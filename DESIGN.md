@@ -37,8 +37,8 @@ taskbar, a card that opens on a click (never on hover) and closes on the next cl
 - Each section leads with its verdict (share used, *On pace*, the limit's share used), details after.
 
 Pantheon’s Windows overview and seat detail fill the monitor’s work area above the taskbar. The overview is a list of
-seats, highest weekly usage first, with 9 columns. Account, Weekly, Resets, Last 6 h and Last 24 h
-come first, followed by Runs out, Before reset, 5-hour and Score.
+seats, highest weekly usage first, with 10 columns. Account, Weekly, Resets, Last 6 h and Last 24 h
+come first, followed by Runs out, Before reset, 5-hour, Score and Reset.
 
 The account column fits the longest name or sub-line plus 48 screen pixels. Each value column fits
 its widest value or header, with both aligned on the right. The columns share the remaining space evenly
@@ -65,6 +65,9 @@ Runs out shows the Central time at the last 2 hours’ pace. A time on a differe
 Before reset shows the days and hours between that time and the weekly reset. A positive lead uses the existing amber
 warning colour. Both cells use 16 DIP semibold, with a muted dash for an unknown. A short sample carries a tilde.
 Hovering over either value or opening the seat shows the hourly pace and the forecast at the 24-hour pace.
+Reset is the last column: the number of redeemable on-demand weekly resets (`1` in 16 DIP bold green when available),
+a muted en-dash (`–`, 16 DIP semibold) when the account has none or the vendor has no such feature, or a muted `?`
+when it cannot be read, with expiration and provenance source in the tooltip and seat detail view.
 In narrow details, the weekly chart and limits come before the score breakdown so the forecast stays beside its evidence.
 
 The shares and the score are bold; the weekly share (19 DIP) leads
@@ -126,7 +129,7 @@ level ramp); a design pass never turns them neutral or grey, even for a "colour 
 - **Contrast:** every text colour, each pill label hue included, reaches 4.5:1 on the card and the pill in both themes
   (`tests/test-pantheon-view.ps1`).
 - **Type (DIP, before the overview’s scale):** title 20 bold; column headers 12 semibold caps, muted; account 16 bold;
-  sub-line 14.7 (14 narrow); weekly 19 bold; resets 16 semibold, neutral; Last 6 h and Last 24 h 16 bold, neutral; Runs out and Before reset 16 semibold (14 narrow); 5-hour and Score 16 bold; arrow 24; footer
+  sub-line 14.7 (14 narrow); weekly 19 bold; resets 16 semibold, neutral; Last 6 h and Last 24 h 16 bold, neutral; Runs out and Before reset 16 semibold (14 narrow); 5-hour and Score 16 bold; Reset 16 bold (green when available, muted for `–`/`?`); arrow 24; footer
   15 muted. Pill (the System Stats pill's sizes, `Painter.Pill` in system-stats-widget's `Render.cs`): 34 DIP tall,
   8 DIP side padding; label 8.6 bold caps in the account’s hue (9.4 DIP line), weekly share 13 bold in its level colour
   (15 DIP line, 1.5 DIP into the label's line), bar 2.6 DIP; Segoe UI Variable Display, else Segoe UI.

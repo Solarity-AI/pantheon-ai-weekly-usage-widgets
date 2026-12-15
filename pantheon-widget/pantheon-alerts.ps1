@@ -9,8 +9,10 @@ function Get-PantheonAlerts {
         if (-not (Test-PantheonFresh $seat $nowUnix) -or -not $seat.id -or $seat.reset -le $nowUnix) { continue }
 
         # Get-AlertsDue already handles snooze, reset drift and jumps across multiple thresholds.
-        # Give it just this seat/pool's entries. A simultaneous reset on another seat is independent.
-        $prefix = [Uri]::EscapeDataString([string]$seat.id) + '/'
+        # Give it just this seat/pool's entries (namespaced for Fable when Fable is the active limit).
+        $isFable = ([string]$seat.activeLimit -eq 'fable')
+        $prefix = [Uri]::EscapeDataString([string]$seat.id) + $(if ($isFable) { '/fable/' } else { '/' })
+        $product = if ($isFable) { "$($seat.name) · Fable" } else { [string]$seat.name }
         $seatSent = @{}
         foreach ($key in $Sent.Keys) {
             if ($key.StartsWith($prefix, [StringComparison]::Ordinal)) {
@@ -18,7 +20,7 @@ function Get-PantheonAlerts {
             }
         }
         $reading = @{ weekly = New-PantheonWindow $seat.weekly $seat.reset 604800 ([bool]$seat.weeklyWhole) }
-        foreach ($alert in (Get-AlertsDue $reading $null $Settings $seatSent $seat.name $Now)) {
+        foreach ($alert in (Get-AlertsDue $reading $null $Settings $seatSent $product $Now)) {
             $alert.keys = @($alert.keys | ForEach-Object { $prefix + $_ })
             $alert
         }

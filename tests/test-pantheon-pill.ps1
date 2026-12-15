@@ -193,6 +193,18 @@
     Check 'the pill wears HW''s 1.5 DIP rainbow rim, cyan to orange' (
         $pv.UI.Pill.BorderBrush -is [Windows.Media.LinearGradientBrush] -and $pv.UI.Pill.BorderThickness.Left -eq 1.5 -and
         $rimStops[0] -eq '22D3EE' -and $rimStops[-1] -eq 'FB923C') ($rimStops -join ',')
+    # Fable tag on the taskbar pill when Fable is more used than all models; omitted when all models leads.
+    $fablePillRows = @(
+        @{seatId='sol'; name='Sol'; activeLimit='fable'; weekly=6.7; weeklyWhole=$false; lastRead=$epoch},
+        @{seatId='zeus'; name='Zeus'; activeLimit='all'; weekly=59.6; weeklyWhole=$false; lastRead=$epoch})
+    Set-PantheonPillState @{} $fablePillRows $theme @{status='ok'} $time.UtcDateTime
+    $fableCells = @($pv.UI.PillContent.Children | Where-Object { $_ -is [Windows.Controls.Border] })
+    $solVal = & $valueOf $fableCells[1].Child
+    $zeusVal = & $valueOf $fableCells[0].Child
+    Check 'pill shows Fable tag beside percentage when Fable leads and omits it when all models leads' (
+        $solVal -eq 'Fable 7%' -and $zeusVal -eq '60%' -and
+        $script:PillState.metrics[1].description -like 'Sol · Fable 7% weekly*' -and
+        $script:PillState.metrics[0].description -notlike '*Fable*') "$solVal / $zeusVal"
     $pv.Win.Close()
     $script:Pills = @()
 }

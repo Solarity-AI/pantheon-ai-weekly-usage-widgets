@@ -6,10 +6,10 @@
 import CryptoKit
 import Foundation
 
-let appVersion = "1.27.0"
+let appVersion = "1.28.0"
 let weekSeconds: Double = 604_800
 let sessionSeconds: Double = 18_000
-let usageURL = URL(string: "https://api.anthropic.com/api/oauth/usage")!
+let usageURL = URL(string: "https://api.anthropic.com/api/oauth/usage?cedar_ember=1")!
 let usagePageURL = URL(string: "https://claude.ai/settings/usage")!
 /// The maker line: in the menu (never on the menu-bar item) and after the version in `--version`.
 let brandText = "by Solarity AI · solarityai.com"
@@ -24,6 +24,7 @@ struct LimitWindow: Codable, Equatable {
     var used: Double        // percent used
     var windowSeconds: Double
     var resetsAt: Date?
+    var wholePercent: Bool? = nil
     var left: Double { min(100, max(0, 100 - used)) }
 }
 
@@ -34,11 +35,19 @@ struct ExtraUsage: Codable, Equatable {
     var monthlyLimit: Double?
 }
 
+struct RedeemableResets: Codable, Equatable {
+    var status: String
+    var count: Int?
+    var expiresAt: Date?
+    var source: String
+}
+
 struct Reading: Codable {
     var weekly: LimitWindow?
     var session: LimitWindow?
     var scoped: [LimitWindow] = []
     var extra: ExtraUsage?
+    var redeemableResets: RedeemableResets? = nil
     var fetchedAt: Date
 }
 
@@ -76,12 +85,12 @@ enum UsageError: Error, Equatable {
 // MARK: - Dates and numbers
 
 func parseNumber(_ v: Any?) -> Double? {
-    if v is Bool { return nil }
     if let n = v as? NSNumber {
         if CFGetTypeID(n) == CFBooleanGetTypeID() { return nil }
         let d = n.doubleValue
         return d.isFinite ? d : nil
     }
+    if v is Bool { return nil }
     if let s = v as? String, let d = Double(s.trimmingCharacters(in: .whitespaces)), d.isFinite { return d }
     return nil
 }
@@ -113,7 +122,7 @@ func parseDate(_ v: Any?) -> Date? {
 
 // MARK: - Parsing (ConvertFrom-LiveUsage)
 
-let scopedNames = ["seven_day_opus": "Opus", "seven_day_sonnet": "Sonnet",
+let scopedNames = ["seven_day_opus": "Opus", "seven_day_sonnet": "Sonnet", "seven_day_fable": "Fable",
                    "seven_day_oauth_apps": "OAuth apps", "seven_day_claude_code": "Claude Code"]
 
 func keyWindowSeconds(_ key: String) -> Double? {
@@ -133,31 +142,119 @@ func windowKind(_ secs: Double) -> String {
     secs == weekSeconds ? "weekly" : (secs == sessionSeconds ? "session" : "other")
 }
 
+func preciseUtilization(_ obj: [String: Any]) -> (used: Double, whole: Bool)? {
+    if let p = parseNumber(obj["utilization_precise"]) { return (p, false) }
+    if let p = parseNumber(obj["percent_precise"]) { return (p, false) }
+    if let u = parseNumber(obj["utilization"]) ?? parseNumber(obj["percent"]) {
+        return (u, u == u.rounded(.towardZero))
+    }
+    return nil
+}
+
+func scopeDisplayName(_ scope: [String: Any]?) -> String? {
+    guard let scope = scope else { return nil }
+    let candidates: [Any?] = [
+        (scope["model"] as? [String: Any])?["display_name"],
+        (scope["model"] as? [String: Any])?["id"],
+        scope["model"] as? String,
+        (scope["surface"] as? [String: Any])?["display_name"],
+        (scope["surface"] as? [String: Any])?["id"],
+        scope["surface"] as? String,
+    ]
+    for c in candidates {
+        if let s = c as? String {
+            let trimmed = s.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmed.isEmpty { return trimmed }
+        }
+    }
+    return nil
+}
+
+func parseRedeemableResets(_ obj: [String: Any], now: Date) -> RedeemableResets {
+    if let ce = obj["cedar_ember"] as? [String: Any], (ce["ineligible_reason"] as? String) != "surface" {
+        var sum = 0
+        var earliest: Date? = nil
+        if let grants = ce["grants"] as? [[String: Any]] {
+            for g in grants {
+                if (g["paused"] as? Bool) == true { continue }
+                let clears = (g["clears"] as? [Any])?.compactMap { $0 as? String } ?? []
+                let isWeekly = ((g["gives_back_weekly"] as? Bool) == true) || clears.contains { $0.hasPrefix("seven_day") }
+                if !isWeekly { continue }
+                let endDt = parseDate(g["ends_at"])
+                if let endDt = endDt, endDt <= now { continue }
+                if let left = parseNumber(g["resets_left"]), left > 0 {
+                    sum += Int(floor(left))
+                    if let endDt = endDt, earliest == nil || endDt < earliest! { earliest = endDt }
+                }
+            }
+        }
+        return RedeemableResets(status: "available", count: sum, expiresAt: earliest, source: "Claude api/oauth/usage (cedar_ember)")
+    }
+    return RedeemableResets(status: "unreadable", count: nil, expiresAt: nil, source: "Claude api/oauth/usage did not expose cedar_ember")
+}
+
 /// Parses the usage response body. nil when it is not the expected shape (the collector's "bad_response").
 func parseUsage(_ data: Data, now: Date = Date()) -> Reading? {
     guard let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
-    guard obj.keys.contains("seven_day") || obj.keys.contains("five_hour") else { return nil }
+    guard obj.keys.contains("seven_day") || obj.keys.contains("five_hour") || obj["limits"] is [Any] else { return nil }
     var r = Reading(fetchedAt: now)
     for key in obj.keys.sorted() {
         // After a reset with no use since, the API sends "seven_day": null (and "five_hour": null): nothing used yet,
         // and the next window starts with the first message. That is a 0% reading, not a missing one (#334).
         if (key == "seven_day" || key == "five_hour"), obj[key] is NSNull {
             let secs = key == "seven_day" ? weekSeconds : sessionSeconds
-            let w = LimitWindow(id: key, name: "", kind: windowKind(secs), used: 0, windowSeconds: secs, resetsAt: nil)
+            let w = LimitWindow(id: key, name: "", kind: windowKind(secs), used: 0, windowSeconds: secs, resetsAt: nil, wholePercent: false)
             if key == "seven_day" { r.weekly = w } else { r.session = w }
             continue
         }
-        guard let v = obj[key] as? [String: Any], v.keys.contains("utilization"), key != "extra_usage" else { continue }
-        guard let secs = keyWindowSeconds(key), let used = parseNumber(v["utilization"]) else { continue }
+        guard let v = obj[key] as? [String: Any], key != "extra_usage",
+              v.keys.contains("utilization") || v.keys.contains("utilization_precise") else { continue }
+        guard let secs = keyWindowSeconds(key), let pu = preciseUtilization(v) else { continue }
         let isMain = key == "seven_day" || key == "five_hour"
         let w = LimitWindow(id: key, name: isMain ? "" : scopedName(key), kind: windowKind(secs),
-                            used: used, windowSeconds: secs, resetsAt: parseDate(v["resets_at"]))
+                            used: pu.used, windowSeconds: secs, resetsAt: parseDate(v["resets_at"]), wholePercent: pu.whole)
         if key == "seven_day" { r.weekly = w } else if key == "five_hour" { r.session = w } else { r.scoped.append(w) }
+    }
+    if let limits = obj["limits"] as? [[String: Any]] {
+        for lim in limits {
+            guard let pu = preciseUtilization(lim) else { continue }
+            let kind = (lim["kind"] as? String) ?? ""
+            let group = (lim["group"] as? String) ?? ""
+            let secs: Double
+            if group == "weekly" || kind.hasPrefix("weekly") { secs = weekSeconds }
+            else if group == "session" || kind.hasPrefix("session") { secs = sessionSeconds }
+            else { continue }
+            let scopeName = scopeDisplayName(lim["scope"] as? [String: Any])
+            let resetsAt = parseDate(lim["resets_at"])
+            if scopeName == nil && (kind == "weekly_all" || secs == weekSeconds) && kind != "weekly_scoped" {
+                if r.weekly == nil || (r.weekly?.wholePercent == true && !pu.whole) {
+                    r.weekly = LimitWindow(id: "seven_day", name: "", kind: "weekly", used: pu.used, windowSeconds: weekSeconds, resetsAt: resetsAt, wholePercent: pu.whole)
+                }
+            } else if scopeName == nil && secs == sessionSeconds && kind != "session_scoped" {
+                if r.session == nil || (r.session?.wholePercent == true && !pu.whole) {
+                    r.session = LimitWindow(id: "five_hour", name: "", kind: "session", used: pu.used, windowSeconds: sessionSeconds, resetsAt: resetsAt, wholePercent: pu.whole)
+                }
+            } else if let rawName = scopeName {
+                let slug = rawName.lowercased()
+                    .replacingOccurrences(of: #"[^a-z0-9]+"#, with: "_", options: .regularExpression)
+                    .trimmingCharacters(in: CharacterSet(charactersIn: "_"))
+                guard !slug.isEmpty else { continue }
+                let id = (secs == weekSeconds ? "seven_day_" : "five_hour_") + slug
+                let name = scopedNames[id] ?? rawName
+                let w = LimitWindow(id: id, name: name, kind: windowKind(secs), used: pu.used, windowSeconds: secs, resetsAt: resetsAt, wholePercent: pu.whole)
+                if let idx = r.scoped.firstIndex(where: { $0.id == id }) {
+                    if r.scoped[idx].wholePercent != false && !pu.whole { r.scoped[idx] = w }
+                } else {
+                    r.scoped.append(w)
+                }
+            }
+        }
     }
     if let ex = obj["extra_usage"] as? [String: Any] {
         r.extra = ExtraUsage(enabled: ex["is_enabled"] as? Bool, utilization: parseNumber(ex["utilization"]),
                              usedCredits: parseNumber(ex["used_credits"]), monthlyLimit: parseNumber(ex["monthly_limit"]))
     }
+    r.redeemableResets = parseRedeemableResets(obj, now: now)
     return r
 }
 
@@ -275,9 +372,10 @@ func fetchUsage(auth: AuthContext, url: URL = usageURL) -> Result<Reading, Usage
         var req = URLRequest(url: url)
         req.httpMethod = "GET"
         req.setValue("application/json", forHTTPHeaderField: "Accept")
-        req.setValue("claude-usage-widget/\(appVersion) (macOS)", forHTTPHeaderField: "User-Agent")
+        req.setValue("claude-cli/2.1.346 (external, cli)", forHTTPHeaderField: "User-Agent")
         req.setValue("Bearer " + auth.access, forHTTPHeaderField: "Authorization")
         req.setValue("oauth-2025-04-20", forHTTPHeaderField: "anthropic-beta")
+        req.setValue("cli", forHTTPHeaderField: "x-app")
         let sem = DispatchSemaphore(value: 0)
         var body: Data?, resp: HTTPURLResponse?, err: Error?
         let task = session.dataTask(with: req) { d, r, e in body = d; resp = r as? HTTPURLResponse; err = e; sem.signal() }

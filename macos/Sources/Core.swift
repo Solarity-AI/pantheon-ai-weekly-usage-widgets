@@ -6,7 +6,7 @@
 import CryptoKit
 import Foundation
 
-let appVersion = "1.28.0"
+let appVersion = "1.28.1"
 let weekSeconds: Double = 604_800
 let sessionSeconds: Double = 18_000
 let usageURL = URL(string: "https://api.anthropic.com/api/oauth/usage?cedar_ember=1")!

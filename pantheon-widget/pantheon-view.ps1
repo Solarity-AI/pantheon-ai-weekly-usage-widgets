@@ -10,7 +10,7 @@ function Test-PantheonFresh {
 $script:PantheonWholeTip = 'source reports whole percent'
 
 function New-PantheonWindow {
-    param($Used, $ResetUnix, [int]$WindowSeconds, [bool]$WholePercent = $false)
+    param($Used, $ResetUnix, $WindowSeconds, [bool]$WholePercent = $false)
     if ($null -eq $Used) { return $null }
     $reset = if ($null -ne $ResetUnix) { [DateTimeOffset]::FromUnixTimeSeconds([long]$ResetUnix).UtcDateTime }
     return @{ used = $Used; resets_at = $reset; window_seconds = $WindowSeconds; whole_percent = $WholePercent }
@@ -20,8 +20,9 @@ function Get-PantheonSamples {
     param($Seat, $History = $null, $Reset = $null)
     $list = if ($null -ne $History) { $History } else { $Seat.history }
     $r = if ($null -ne $Reset) { $Reset } else { $Seat.reset }
+    $duration = if ($Seat.weeklySeconds) { $Seat.weeklySeconds } else { 604800 }
     foreach ($point in $list) {
-        if ($null -ne $point.p -and $null -ne $point.t -and ($null -eq $r -or $point.t -ge ($r - 604800))) {
+        if ($null -ne $point.p -and $null -ne $point.t -and ($null -eq $r -or $point.t -ge ([long]$r - [long]$duration))) {
             @{ t = $point.t; u = $point.p; r = $r }
         }
     }
@@ -65,13 +66,15 @@ function Get-PantheonRunout {
 }
 
 function Format-PantheonForecastLine {
-    param([string]$Span, $Rate, $Forecast, [bool]$Partial)
-    $pace = if ($null -eq $Rate) { '—' }
+    param([string]$Span, $Rate, $Forecast, [bool]$Partial, [string]$Missing, [string]$Tool)
+    $pace = if ($null -eq $Rate) { $Missing }
+        elseif ($Tool -eq 'grok' -and $Rate -gt 0 -and $Rate -lt 1) { '<1%/h' }
+        elseif ($Tool -eq 'grok') { (Format-QuotaPercent $Rate ([double]::PositiveInfinity)) + '/h' }
         elseif ($Rate -gt 0 -and [Math]::Round([double]$Rate, 2, [MidpointRounding]::AwayFromZero) -eq 0) { '<0.01%/h' }
         elseif ($Rate -gt 0 -and [double]$Rate -lt 0.095) { ([Math]::Round([double]$Rate, 2, [MidpointRounding]::AwayFromZero)).ToString('0.00', [Globalization.CultureInfo]::InvariantCulture) + '%/h' }
         else { ([Math]::Round([double]$Rate, 1, [MidpointRounding]::AwayFromZero)).ToString('0.0', [Globalization.CultureInfo]::InvariantCulture) + '%/h' }
     if ($Partial -and $null -ne $Rate) { $pace = '~' + $pace }
-    $line = "$Span · $pace"
+    $line = "Last $Span · $pace"
     if ($Forecast.runsOut -ne '—') { $line += ' → ' + $Forecast.runsOut }
     if ($Forecast.warning) { $line += ' · ' + $Forecast.beforeReset + ' early' }
     return $line
@@ -87,12 +90,18 @@ function Get-PantheonForecast {
     $forecast = Get-PantheonRunout $used $short $Seat.reset $Seat.lastRead $NowUnix $partial
     $comparison = Get-PantheonRunout $used $daily $Seat.reset $Seat.lastRead $NowUnix $false
     $wholeNote = if ($current -and $Seat.weeklyWhole -and (Test-QuotaPercentDecimal $used)) { ([string][char]0x2248) + ' ' + $script:PantheonWholeTip }
+    $missing = if (-not $Fresh -and $Seat.lastRead) { 'Stale' } elseif (-not $current -or $null -eq $Seat.reset) { 'Waiting' } else { 'No history' }
     $forecast.detail = @(
-        Format-PantheonForecastLine '2 h' $short $forecast $partial
-        Format-PantheonForecastLine '24 h' $daily $comparison $false
+        Format-PantheonForecastLine '2 h' $short $forecast $partial $missing $Seat.tool
+        Format-PantheonForecastLine '24 h' $daily $comparison $false $missing $Seat.tool
         if ($partial) { '~ Less than 2 h of readings' }
         if ($wholeNote) { $wholeNote }
     ) -join [Environment]::NewLine
+    if ($forecast.beforeReset -eq '—') {
+        $forecast.beforeReset = if ($forecast.runsOut -like '*lasts to reset') { 'On track' }
+            elseif ($forecast.runsOut -eq 'used up') { 'Time unknown' } else { $missing }
+    }
+    if ($forecast.runsOut -eq '—') { $forecast.runsOut = $missing }
     return $forecast
 }
 
@@ -239,13 +248,27 @@ function Get-PantheonPaceBrush {
     return $frame.sub
 }
 
+# The chart uses this widget's observations. Olympus calculates the separate 2 h and 24 h forecasts.
+function Format-PantheonPaceBasis($Pace) {
+    if ($Pace.basis -eq 'average') { return 'Week average' }
+    if ($Pace.basis -eq 'recent') {
+        $hours = ([double]$Pace.recent_span_h).ToString('0.#', [Globalization.CultureInfo]::InvariantCulture)
+        return "$hours h average"
+    }
+    return 'Week pace'
+}
+
 # A fresh seat's weekly pace (Get-PaceSummary), shared by the overview's pace word and the pill's pace cue so the 2
 # never disagree; $null for a stale or missing reading.
 function Get-PantheonPace {
     param($Seat, $Now)
     if ($null -eq $Seat -or $script:CollectorFailure -or -not (Test-PantheonFresh $Seat (ConvertTo-Unix $Now))) { return $null }
-    $window = New-PantheonWindow $Seat.weekly $Seat.reset 604800
-    return (Get-PaceSummary (Get-PaceInfo $window @(Get-PantheonSamples $Seat) $Now) $Now)
+    $duration = if ($Seat.weeklySeconds) { $Seat.weeklySeconds } elseif ($Seat.tool -ne 'grok') { 604800 }
+    $window = New-PantheonWindow $Seat.weekly $Seat.reset $duration
+    $pace = Get-PaceInfo $window @(Get-PantheonSamples $Seat) $Now
+    $summary = Get-PaceSummary $pace $Now
+    if ($summary) { $summary | Add-Member -NotePropertyName basisLabel -NotePropertyValue (Format-PantheonPaceBasis $pace) }
+    return $summary
 }
 
 # Pace risk: the pace word is amber ("Too fast", "Cutting close") and the limit is not reached yet.
@@ -266,9 +289,9 @@ function New-PantheonPercent {
     # A share in its level colour; a zero share is the quietest value in its column, so muted, not a loud green.
     # Sources that only report whole integers get a small muted ≈ marker only when 2 decimals are displayed ([99, 100)).
     # When $LimitTag is set (e.g. "Fable" when Fable is more used than all models), render a crisp tag pill before the share.
-    param($Used, $T, [double]$Size = 18, [bool]$WholePercent = $false, [string]$LimitTag = '')
+    param($Used, $T, [double]$Size = 18, [bool]$WholePercent = $false, [string]$LimitTag = '', [string]$Missing = 'Waiting')
     $level = Get-PantheonLevel $Used
-    $text = if ($null -ne $Used) { Format-UsedShare $Used } else { '—' }
+    $text = if ($null -ne $Used) { Format-UsedShare $Used } else { $Missing }
     if ($null -ne $Used -and [double]$Used -eq 0) { $level = 'gray' }
     $brush = Get-PantheonLevelBrush $level $T
     $showApprox = ($WholePercent -and (Test-QuotaPercentDecimal $Used))
@@ -307,10 +330,10 @@ function New-PantheonPercent {
 }
 
 # A seat's 0-100 score for today in its band (green from 80, amber from 50, neutral below); no score is a muted
-# dash. The pill never shows it.
+# label. The pill only shows weekly usage.
 function New-PantheonScore {
     param($Score, $T, [double]$Size = 18)
-    $text = if ($null -ne $Score -and $null -ne $Score.score) { [string]$Score.score } else { '—' }
+    $text = if ($null -ne $Score -and $null -ne $Score.score) { [string]$Score.score } else { 'No score' }
     $brush = Get-PantheonLevelBrush (Get-PantheonScoreLevel $Score) $T
     $block = New-TextBlock $text $Size $brush 'Bold'
     $tip = if ($null -eq $Score) { 'No score for today' } elseif ($null -eq $Score.score) { 'No score data today' }
@@ -322,12 +345,12 @@ function New-PantheonScore {
 }
 
 # A seat's weekly reset in the PC's local time ("Fri 09:51"), 16 DIP semibold in the neutral text colour (a time, not a
-# level); an unknown or already passed reset is a muted dash.
+# level). An unknown or already passed reset shows Waiting.
 function New-PantheonReset {
     param($Seat, $T, [double]$NowUnix, [double]$Size = 16)
     $known = $null -ne $Seat.reset -and [double]$Seat.reset -gt $NowUnix
     $frame = Get-PantheonFrame $T.name
-    $text = if ($known) { Format-PantheonTime $Seat.reset 'ddd HH:mm' } else { '—' }
+    $text = if ($known) { Format-PantheonTime $Seat.reset 'ddd HH:mm' } else { 'Waiting' }
     $block = New-TextBlock $text $Size $(if ($known) { $frame.fg } else { $frame.sub }) 'SemiBold'
     $isFable = ([string]$Seat.activeLimit -eq 'fable')
     $prefix = if ($isFable) { 'Fable weekly limit' } else { 'Weekly limit' }
@@ -338,7 +361,7 @@ function New-PantheonReset {
 }
 
 # Redeemable on-demand weekly resets: integer count ("1") in green bold when available, muted en-dash ("–") when
-# none (0 left or unsupported by vendor), and muted "?" when unreadable. Tooltip carries expiry and source.
+# none available, "not offered" for an unsupported vendor and "?" for an unreadable count. Tooltip carries expiry and source.
 function Format-PantheonRedeemableResetDetail {
     param($Resets)
     $status = if ($null -ne $Resets -and $Resets.PSObject.Properties['status']) { [string]$Resets.status } else { 'unreadable' }
@@ -388,7 +411,9 @@ function New-PantheonRedeemableReset {
     $tip = Format-PantheonRedeemableResetDetail $Resets
     if ($status -eq 'available' -and $null -ne $count -and $count -ge 1) {
         $block = New-TextBlock ([string]$count) $Size $frame.green 'Bold'
-    } elseif (($status -eq 'available' -and $count -eq 0) -or $status -eq 'unsupported') {
+    } elseif ($status -eq 'unsupported') {
+        $block = New-TextBlock 'not offered' $Size $frame.sub 'SemiBold'
+    } elseif ($status -eq 'available' -and $count -eq 0) {
         $block = New-TextBlock ([string][char]0x2013) $Size $frame.sub 'Bold'
     } else {
         $block = New-TextBlock '?' $Size $frame.sub 'Bold'
@@ -401,13 +426,13 @@ function New-PantheonRedeemableReset {
 
 # The points of the weekly limit a seat used in the last 6 or 24 hours (whole numbers except [99, 100) cut to 2 decimals),
 # 16 DIP bold in the neutral text colour: an amount, not how full the limit is, so never a level colour. A 0% is muted
-# like the other quiet zeros; a span Olympus could not measure, or a row without a current reading, is a muted dash whose
+# like the other quiet zeros; a span Olympus could not measure, or a row without a current reading, has a muted label whose
 # tooltip says why, never a 0. Whole-percent sources carry ≈ only when 2 decimals are displayed ([99, 100)).
 function New-PantheonRecentUse {
-    param($Used, [string]$Note, [string]$Span, $T, [double]$Size = 16, [bool]$WholePercent = $false)
+    param($Used, [string]$Note, [string]$Span, $T, [double]$Size = 16, [bool]$WholePercent = $false, [string]$Missing = 'No history')
     $frame = Get-PantheonFrame $T.name
     $known = $null -ne $Used
-    $text = if ($known) { Format-QuotaPercent $Used ([double]::PositiveInfinity) } else { '—' }
+    $text = if ($known) { Format-QuotaPercent $Used ([double]::PositiveInfinity) } else { $Missing }
     $quiet = -not $known -or [double]$Used -eq 0
     $brush = if ($quiet) { $frame.sub } else { $frame.fg }
     $showWhole = $known -and $WholePercent -and (Test-QuotaPercentDecimal $Used ([double]::PositiveInfinity))
@@ -469,7 +494,7 @@ function Add-PantheonScoreDetail {
 }
 
 # Each value column fits its header and its widest value. All rows use the same widths.
-$script:PantheonColumnNames = @('ACCOUNT', 'WEEKLY', 'RESETS', 'LAST 6 H', 'LAST 24 H', 'RUNS OUT', 'BEFORE RESET', '5-HOUR', 'SCORE', 'RESET')
+$script:PantheonColumnNames = @('ACCOUNT', 'WEEKLY', 'RESETS', 'LAST 6 H', 'LAST 24 H', 'RUNS OUT (2 H)', 'BEFORE RESET', '5-HOUR', 'SCORE', 'RESET CREDITS')
 $script:PantheonNumberCount = $script:PantheonColumnNames.Count - 1
 $script:PantheonColumns = @{ account = 430; numbers = @(1..$script:PantheonNumberCount | ForEach-Object { 100 }); arrow = 24 }
 
@@ -528,7 +553,7 @@ function Measure-PantheonColumns {
         $isRow = $grid.Parent -is [Windows.Controls.Button]
         foreach ($child in $grid.Children) {
             $index = [Windows.Controls.Grid]::GetColumn($child)
-            if ($index -gt $n) { continue }
+            if ($index -gt $n -or [Windows.Controls.Grid]::GetColumnSpan($child) -gt 1) { continue }
             if ($index -eq 0) {
                 if ($isRow) {
                     $acct = [Windows.LogicalTreeHelper]::FindLogicalNode($child, 'Account')
@@ -606,18 +631,62 @@ function New-PantheonSubLine {
     $line = New-TextBlock '' $Size (Get-PantheonFrame $T.name).sub
     $line.Name = 'Detail'; $line.TextWrapping = 'Wrap'; $line.TextTrimming = 'None'
     $parts = New-Object System.Collections.ArrayList
-    if ($Seat.machine) { [void]$parts.Add((New-Object Windows.Documents.Run([string]$Seat.machine))) }
+    # On the wide Grok row the host list shares the subscription line, so 3 machine names
+    # and a pace label cannot force the whole overview into the phone layout.
+    if ($Seat.machine -and ($Narrow -or $Seat.tool -ne 'grok')) {
+        [void]$parts.Add((New-Object Windows.Documents.Run([string]$Seat.machine)))
+    }
     if ($Summary) {
-        $pace = New-Object Windows.Documents.Run([string]$Summary.status)
+        $paceText = if ($Seat.tool -eq 'grok' -and $Summary.basisLabel) { $Summary.basisLabel + ' · ' + $Summary.status } else { $Summary.status }
+        $pace = New-Object Windows.Documents.Run([string]$paceText)
         $pace.Foreground = Get-PantheonPaceBrush $Summary $T
         [void]$parts.Add($pace)
     }
     [void]$parts.Add((New-Object Windows.Documents.Run($Read.Replace(' ', [string][char]0x00A0))))
     for ($i = 0; $i -lt $parts.Count; $i++) {
-        if ($Narrow -and $i -eq $parts.Count - 1 -and $i) { $line.Inlines.Add((New-Object Windows.Documents.LineBreak)) }
+        $lineBreakAt = if ($Seat.tool -eq 'grok' -and $Summary -and $Seat.machine) { 1 } else { $parts.Count - 1 }
+        if ($Narrow -and $i -eq $lineBreakAt -and $i) { $line.Inlines.Add((New-Object Windows.Documents.LineBreak)) }
         elseif ($i) { $line.Inlines.Add((New-Object Windows.Documents.Run(' · '))) }
         $line.Inlines.Add($parts[$i])
     }
+    return $line
+}
+
+# Keep extra spending and purchased credit separate. An older snapshot can have a week but no subscription fields.
+function Format-PantheonCents($Cents, [string]$Missing) {
+    if ($null -eq $Cents) { return $Missing }
+    return '$' + ([decimal]$Cents / 100).ToString('0.00', [Globalization.CultureInfo]::InvariantCulture)
+}
+
+function Get-PantheonSessionLabel($Seat) {
+    $seconds = $Seat.sessionSeconds
+    if (-not $seconds) { return $(if ($Seat.tool -eq 'grok') { 'Session' } else { '5-hour' }) }
+    if ($seconds % 3600 -eq 0) { return "$($seconds / 3600)-hour" }
+    return 'Session'
+}
+
+function New-PantheonSubscriptionLine($Seat, $T, [bool]$Narrow = $false, [bool]$ShowBalance = $false) {
+    if ($Seat.tool -ne 'grok') { return }
+    $plan = $Seat.subscription
+    $missing = if ($null -eq $plan) { 'Waiting' } else { 'not offered' }
+    $tier = if ($plan.plan) { $plan.plan } else { $missing }
+    $seconds = $Seat.weeklySeconds
+    $window = if (-not $seconds) { 'Waiting' } elseif ($seconds -eq 86400) { '1 day' } elseif ($seconds % 86400 -eq 0) { "$($seconds / 86400) days" }
+        else { Format-Span ($seconds / 3600.0) }
+    $extra = Format-PantheonCents $plan.extraUsedCents $missing
+    $cap = Format-PantheonCents $plan.extraCapCents $missing
+    $capLabel = if ($plan.capSource -eq 'owner') { 'Owner cap' } else { 'Cap' }
+    if ($Narrow) {
+        # Put the cap and its source on one line. The detail pairs the two dollar balances.
+        $capLine = "$capLabel $cap"
+        if ($ShowBalance) { $capLine += '  ·  Prepaid ' + (Format-PantheonCents $plan.prepaidCents $missing) }
+        $content = @("Plan $tier  ·  Window $window", "Extra spend $extra", $capLine) -join [Environment]::NewLine
+    } else {
+        $content = "Plan $tier  ·  Window $window  ·  Extra spend $extra  ·  $capLabel $cap"
+        if (-not $ShowBalance -and $Seat.machine) { $content += "  ·  $($Seat.machine)" }
+    }
+    $line = New-TextBlock $content 14 (Get-PantheonFrame $T.name).sub
+    $line.Name = 'Subscription'
     return $line
 }
 
@@ -654,7 +723,16 @@ function Add-PantheonRow {
         $weekly.ToolTip = $fableTip
         [Windows.Automation.AutomationProperties]::SetHelpText($weekly, $fableTip)
     }
-    $session = Set-PantheonNumber (New-PantheonPercent $Seat.fiveHour $T 16 $fiveWhole) 'Session'
+    $sessionMissing = if ($Seat.subscription.sessionOffered -is [bool] -and -not $Seat.subscription.sessionOffered) { 'not offered' }
+        elseif (-not $Fresh -and $Seat.lastRead) { 'Stale' } else { 'Waiting' }
+    $session = Set-PantheonNumber (New-PantheonPercent $Seat.fiveHour $T 16 $fiveWhole -Missing $sessionMissing) 'Session'
+    $sessionLabel = Get-PantheonSessionLabel $Seat
+    if ($null -ne $Seat.fiveHour -and $Seat.sessionSeconds) {
+        $tip = 'Session window ' + (Format-Span ($Seat.sessionSeconds / 3600.0))
+        if ($Seat.sessionReset) { $tip += ' · resets ' + (Format-PantheonTime $Seat.sessionReset 'ddd HH:mm') }
+        if ($session.ToolTip) { $tip += ' · ' + $session.ToolTip }
+        $session.ToolTip = $tip
+    }
     $score = Set-PantheonNumber (New-PantheonScore $Seat.score $T 16) 'Score'
     $redeemableReset = Set-PantheonNumber (New-PantheonRedeemableReset $Seat.redeemableResets $T 16) 'RedeemableReset'
     $read = 'read ' + (Format-PantheonAge $Seat.lastRead $Now)
@@ -662,14 +740,15 @@ function Add-PantheonRow {
     elseif (-not $Fresh -and $null -ne $Seat.weekly) { $read = 'saved reading from ' + (Format-PantheonAge $Seat.lastRead $Now) }
     $summary = if ($Fresh) { Get-PantheonPace $Seat $Now }
     $reset = Set-PantheonNumber (New-PantheonReset $Seat $T (ConvertTo-Unix $Now)) 'Reset'
-    # Recent use belongs to a current reading of a running week: a saved or expired row shows a dash and says so.
+    # Recent use belongs to a current reading of a running week. Stale rows explain the gap.
     $current = $Fresh -and $null -ne $Seat.weekly
     $staleNote = 'No current reading, so the recent use is unknown.'
-    $last6 = Set-PantheonNumber (New-PantheonRecentUse $(if ($current) { $Seat.last6h }) $(if ($current) { $Seat.last6hNote } else { $staleNote }) '6 hours' $T 16 $weeklyWhole) 'Last6h'
-    $last24 = Set-PantheonNumber (New-PantheonRecentUse $(if ($current) { $Seat.last24h }) $(if ($current) { $Seat.last24hNote } else { $staleNote }) '24 hours' $T 16 $weeklyWhole) 'Last24h'
+    $historyMissing = if ($current) { 'No history' } elseif ($Seat.lastRead) { 'Stale' } else { 'Waiting' }
+    $last6 = Set-PantheonNumber (New-PantheonRecentUse $(if ($current) { $Seat.last6h }) $(if ($current) { $Seat.last6hNote } else { $staleNote }) '6 hours' $T 16 $weeklyWhole $historyMissing) 'Last6h'
+    $last24 = Set-PantheonNumber (New-PantheonRecentUse $(if ($current) { $Seat.last24h }) $(if ($current) { $Seat.last24hNote } else { $staleNote }) '24 hours' $T 16 $weeklyWhole $historyMissing) 'Last24h'
     $forecast = Get-PantheonForecast $Seat $Fresh (ConvertTo-Unix $Now)
     $frame = Get-PantheonFrame $T.name
-    $runBrush = if ($forecast.runsOut -eq '—') { $frame.sub } else { $frame.fg }
+    $runBrush = if ($forecast.runsOut -in 'Stale','Waiting','No history') { $frame.sub } else { $frame.fg }
     $leadBrush = if ($forecast.warning) { $frame.amber } else { $frame.sub }
     $runsOut = Set-PantheonNumber (New-TextBlock $forecast.runsOut 16 $runBrush 'SemiBold') 'RunsOut'
     $beforeReset = Set-PantheonNumber (New-TextBlock $forecast.beforeReset 16 $leadBrush 'SemiBold') 'BeforeReset'
@@ -682,6 +761,7 @@ function Add-PantheonRow {
     $identity.Name = 'Identity'
     $sub = New-PantheonSubLine $Seat $summary $read $T $(if ($Narrow) { 14 } else { 14.7 }) -Narrow:$Narrow
     $sub.Margin = '0,2,0,0'
+    $subscriptionLine = New-PantheonSubscriptionLine $Seat $T $Narrow
     if ($Narrow) {
         # Keep the share on the name line and give the metrics the full width underneath.
         $account.TextWrapping = 'Wrap'; $account.TextTrimming = 'None'
@@ -696,7 +776,7 @@ function Add-PantheonRow {
         [void]$identity.Children.Add($nameLine)
         $metrics = New-Object Windows.Controls.WrapPanel
         $metrics.Margin = '0,3,0,1'
-        foreach ($metric in @(@('Resets', $reset, $false), @('Score', $score, $false), @('Last 6 h', $last6, $false), @('24 h', $last24, $true), @('Runs out', $runsOut, $false), @('Before reset', $beforeReset, $false), @('5-hour', $session, $false), @('Reset', $redeemableReset, $false))) {
+        foreach ($metric in @(@('Resets', $reset, $false), @('Score', $score, $false), @('Last 6 h', $last6, $false), @('24 h', $last24, $true), @('Runs out (2 h pace)', $runsOut, $false), @('Before reset', $beforeReset, $false), @($sessionLabel, $session, $false), @('Reset credits', $redeemableReset, $false))) {
             # Each label stays with its value when the line wraps; the last 24 hours stay beside the last 6.
             if (-not $metric[2]) {
                 $pair = New-Object Windows.Controls.StackPanel
@@ -707,9 +787,11 @@ function Add-PantheonRow {
             $label = New-TextBlock $metric[0] 14 $T.dimB
             $label.VerticalAlignment = 'Center'; $label.Margin = if ($metric[2]) { '12,0,6,0' } else { '0,0,6,0' }
             $metric[1].FontSize = 14; $metric[1].VerticalAlignment = 'Center'; $metric[1].Margin = '0'
-            [void]$pair.Children.Add($label); [void]$pair.Children.Add($metric[1])
+            if ($metric[0] -ne 'Score' -or $metric[1].Text -ne 'No score') { [void]$pair.Children.Add($label) }
+            [void]$pair.Children.Add($metric[1])
         }
         [void]$identity.Children.Add($metrics)
+        if ($subscriptionLine) { $subscriptionLine.Margin = '0,4,0,3'; [void]$identity.Children.Add($subscriptionLine) }
         $sub.TextWrapping = 'Wrap'
         [void]$identity.Children.Add($sub)
         $body = New-Object Windows.Controls.DockPanel
@@ -728,6 +810,19 @@ function Add-PantheonRow {
         $arrow = New-TextBlock '›' 24 (Get-PantheonFrame $T.name).sub
         $arrow.Name = 'Arrow'; $arrow.HorizontalAlignment = 'Right'
         Add-PantheonCell $body $arrow $i
+        if ($subscriptionLine) {
+            # This line describes the seat. Spanning the row keeps it from widening the Account column.
+            foreach ($height in 'Auto','Auto') {
+                $band = New-Object Windows.Controls.RowDefinition
+                $band.Height = $height
+                [void]$body.RowDefinitions.Add($band)
+            }
+            [Windows.Controls.Grid]::SetColumnSpan($subscriptionLine, $body.ColumnDefinitions.Count)
+            [Windows.Controls.Grid]::SetRow($subscriptionLine, 1)
+            $subscriptionLine.Margin = '22,2,0,0'
+            [void]$body.Children.Add($subscriptionLine)
+            $RowHeight = [Math]::Max(68, $RowHeight)
+        }
     }
     $row = New-PantheonAction $body $T -Square
     $row.BorderBrush = (Get-PantheonFrame $T.name).rule
@@ -818,6 +913,7 @@ function Show-PantheonDetail {
     $ui = $script:UI
     $ui.PantheonDetailScroll.Visibility = 'Visible'
     $narrow = $script:CardLayout.width -lt 550
+    if ($narrow) { $ui.PantheonHeader.Margin = '0,4,0,4' }
     $ui.PantheonDetailScroll.VerticalScrollBarVisibility = 'Auto'
     $ui.PaceGrid.Visibility = if ($narrow) { 'Collapsed' } else { 'Visible' }
     $ui.ChartLegend.Margin = if ($narrow) { '0,23,0,0' } else { '0' }
@@ -845,7 +941,7 @@ function Show-PantheonDetail {
     $ui.CardHero.Foreground = Get-PantheonLevelBrush $level $T; $ui.CardHero.FontSize = $heroSize
     $ui.CardHero.Inlines.Clear()
     if ($null -eq $Seat.weekly) {
-        $ui.CardHero.Text = '—'
+        $ui.CardHero.Text = 'Waiting'
         $ui.CardHero.ToolTip = $null
     } elseif ([bool]$Seat.weeklyWhole -and (Test-QuotaPercentDecimal $Seat.weekly)) {
         $frame = Get-PantheonFrame $T.name
@@ -870,8 +966,27 @@ function Show-PantheonDetail {
     [void]$ui.HeroLines.Children.Add((New-TextBlock $Seat.machine 17 $T.fgB 'SemiBold'))
     $stamp = if ($null -ne $Seat.lastRead) { 'Last read ' + (Format-PantheonAge $Seat.lastRead $Now) + ' · ' + (Format-PantheonTime $Seat.lastRead 'ddd HH:mm') } else { 'No reading yet' }
     [void]$ui.HeroLines.Children.Add((New-TextBlock $stamp 15 $T.dimB))
+    $subscriptionLine = New-PantheonSubscriptionLine $Seat $T $narrow $true
+    if ($subscriptionLine) {
+        $subscriptionLine.Margin = '0,6,0,2'
+        [void]$ui.HeroLines.Children.Add($subscriptionLine)
+        $missing = if ($Seat.subscription) { 'not offered' } else { 'Waiting' }
+        $balance = Format-PantheonCents $Seat.subscription.prepaidCents $missing
+        if (-not $narrow) { [void]$ui.HeroLines.Children.Add((New-TextBlock "Prepaid balance $balance" 14 $T.dimB)) }
+        $unsupportedPair = $narrow -and ($Seat.subscription.sessionOffered -is [bool]) -and -not $Seat.subscription.sessionOffered -and
+            $null -eq $Seat.fiveHour -and $Seat.redeemableResets.status -eq 'unsupported'
+        if ($unsupportedPair) {
+            $limits = New-TextBlock 'Session and reset credits not offered' 14 $T.dimB
+            $limits.ToolTip = $Seat.redeemableResets.source
+            [Windows.Automation.AutomationProperties]::SetHelpText($limits, $limits.ToolTip)
+            [void]$ui.HeroLines.Children.Add($limits)
+        } elseif ($null -eq $Seat.fiveHour) {
+            $status = if ($Seat.subscription.sessionOffered -is [bool] -and -not $Seat.subscription.sessionOffered) { 'not offered' } elseif (-not $Fresh -and $Seat.lastRead) { 'Stale' } else { 'Waiting' }
+            [void]$ui.HeroLines.Children.Add((New-TextBlock "Session limit $status" 14 $T.dimB))
+        }
+    }
     $forecast = Get-PantheonForecast $Seat $Fresh (ConvertTo-Unix $Now)
-    $caption = New-TextBlock 'Runs out · Central time' 16 $T.fgB 'SemiBold'
+    $caption = New-TextBlock 'If recent use continues · Central time' 16 $T.fgB 'SemiBold'
     $caption.Margin = '0,8,0,2'
     [void]$ui.HeroLines.Children.Add($caption)
     $detail = New-TextBlock $forecast.detail 16 $T.fgB
@@ -893,7 +1008,7 @@ function Show-PantheonDetail {
     $resetDetail = New-TextBlock $rrParts.source 13.5 $T.dimB
     $resetDetail.Name = 'RedeemableResetDetail'; $resetDetail.MaxWidth = $rrColW; $resetDetail.Margin = '0,1,0,0'
     [void]$rrPanel.Children.Add($resetDetail)
-    [void]$ui.HeroLines.Children.Add($rrPanel)
+    if (-not $unsupportedPair) { [void]$ui.HeroLines.Children.Add($rrPanel) }
     # Keep the forecast and its chart together on a phone. The score follows the limits there.
     if (-not $ui.PantheonScoreHost) {
         $ui.PantheonScoreHost = New-Object Windows.Controls.StackPanel
@@ -906,8 +1021,10 @@ function Show-PantheonDetail {
     }
     $isClaude = ([string]$Seat.tool -eq 'claude')
     if ($null -eq $Seat.weekly -and -not $isClaude) { return }
-    $weekly = New-PantheonWindow $Seat.weekly $Seat.reset 604800 ([bool]$Seat.weeklyWhole)
-    $session = New-PantheonWindow $Seat.fiveHour $Seat.sessionReset 18000 ([bool]$Seat.fiveHourWhole)
+    $weekSeconds = if ($Seat.weeklySeconds) { $Seat.weeklySeconds } elseif ($Seat.tool -ne 'grok') { 604800 }
+    $sessionSeconds = if ($Seat.sessionSeconds) { $Seat.sessionSeconds } elseif ($Seat.tool -ne 'grok') { 18000 }
+    $weekly = New-PantheonWindow $Seat.weekly $Seat.reset $weekSeconds ([bool]$Seat.weeklyWhole)
+    $session = New-PantheonWindow $Seat.fiveHour $Seat.sessionReset $sessionSeconds ([bool]$Seat.fiveHourWhole)
     $samples = @(Get-PantheonSamples $Seat)
     $limitSamples = if (-not $narrow) { $samples }
     if ($isClaude) {
@@ -933,7 +1050,11 @@ function Show-PantheonDetail {
     } else {
         Add-LimitRow 'Weekly limit' $weekly $T $true $limitSamples $false
     }
-    if ($session) { Add-LimitRow '5-hour session' $session $T $false @() $false }
+    if ($session) {
+        $sessionTitle = Get-PantheonSessionLabel $Seat
+        if ($sessionTitle -ne 'Session') { $sessionTitle += ' session' }
+        Add-LimitRow $sessionTitle $session $T $false @() $false
+    }
     foreach ($model in $Seat.scoped) {
         if ($isClaude -and $model -and ($model.name -ieq 'Fable' -or [string]$model.id -imatch '(^|:)seven_day_fable$')) { continue }
         if ($null -ne $model -and $null -ne (Get-Left $model)) { Add-LimitRow $model.name $model $T $false @() $false }
@@ -945,14 +1066,14 @@ function Show-PantheonDetail {
     $summary = Get-PaceSummary $pace $Now
     $risk = Test-PantheonPaceRisk $summary
     if ($summary -and $narrow) {
-        $verdict = $summary.label + ' · ' + $summary.status
+        $verdict = 'Chart · ' + (Format-PantheonPaceBasis $pace) + ' · ' + $summary.status
         [void]$ui.HeroLines.Children.Add((New-TextBlock $verdict 15 (Get-PantheonPaceBrush $summary $T) 'SemiBold'))
     } elseif ($summary) {
         # The same amber cue as the overview for projected exhaustion. Reserve red text for a reached limit.
         $palette = if ($risk) { $T.pace.amber } elseif ($pace.limited) { $T.pace.gray } else { $T.pace[$summary.level] }
         Set-BoxColors $ui.PaceBox $palette $ui.PaceLabel $ui.PaceText $ui.PaceStatus
         if ($risk -or $pace.limited) { $ui.PaceStatus.Foreground = Get-PantheonPaceBrush $summary $T }
-        $ui.PaceLabel.Text = if ($pace.basis -eq 'recent') { 'Pace over ' + (Format-Span $pace.recent_span_h) } else { $summary.label }
+        $ui.PaceLabel.Text = 'Chart · ' + (Format-PantheonPaceBasis $pace)
         $ui.PaceStatus.Text = $summary.status; $ui.PaceText.Text = $summary.text
         $ui.PaceBarHost.Visibility = 'Collapsed'
         [Windows.Controls.Grid]::SetColumnSpan($ui.PaceBox, 3); $ui.PaceBox.Visibility = 'Visible'
@@ -1045,6 +1166,8 @@ function Update-PantheonView {
     $ui.Divider.Background = $frame.rule; $ui.Divider.Visibility = 'Visible'
     $ui.FooterText.FontSize = 15; $ui.FooterText.Foreground = $frame.sub; $ui.FooterText.Margin = '0,9,0,0'
     $header = $ui.PantheonHeader
+    $header.Margin = '0,12,0,12'
+    $ui.FooterText.ToolTip = $null
     Set-PantheonScrollTheme $ui.PantheonScroll $T
     Set-PantheonScrollTheme $ui.PantheonDetailScroll $T
     $header.Children.Clear()
@@ -1135,7 +1258,10 @@ function Update-PantheonView {
     if (-not $narrow) {
         $columns = New-PantheonGrid
         $columns.Margin = '4,0,8,8'
-        $names = $script:PantheonColumnNames
+        $names = @($script:PantheonColumnNames)
+        if (@($rows | Where-Object { $_.sessionSeconds -and $_.sessionSeconds -ne 18000 }).Count) {
+            $names[[array]::IndexOf($names, '5-HOUR')] = 'SESSION'
+        }
         for ($i=0; $i -lt $names.Count; $i++) {
             $label = New-TextBlock $names[$i] 12 $frame.sub 'SemiBold'
             if ($i -eq 0) { $label.Margin = '22,0,0,0' } else { $label.HorizontalAlignment = 'Center' }
@@ -1188,11 +1314,17 @@ function Update-PantheonView {
             ($freshIds.ContainsKey($_.id) -and ((Test-QuotaPercentDecimal $_.last6h ([double]::PositiveInfinity)) -or (Test-QuotaPercentDecimal $_.last24h ([double]::PositiveInfinity)))))) -or
         ($_.fiveHourWhole -and (Test-QuotaPercentDecimal $_.fiveHour))
     }).Count -gt 0
-    $resetLegend = 'Reset: redeemable weekly resets (' + [char]0x2013 + ' none, ? unreadable)'
+    $resetLegend = 'Reset credits: redeemable weekly resets (' + [char]0x2013 + ' none, ? unreadable)'
     $ui.FooterText.Text = if ($hasWhole) {
         'Readings from Olympus · ' + $resetLegend + ' · ' + [char]0x2248 + ' whole percent'
     } else {
         'Readings from Olympus · ' + $resetLegend
+    }
+    if ($narrow) {
+        $ui.FooterText.ToolTip = $ui.FooterText.Text
+        $ui.FooterText.Text = 'Readings from Olympus'
+        $ui.FooterText.Margin = '4,6,0,2'
+        if ($hasWhole) { $ui.FooterText.Text += '  ·  ' + [char]0x2248 + ' whole percent' }
     }
 }
 
@@ -1333,6 +1465,8 @@ function New-PantheonRenderData {
             [pscustomobject]@{ status='available'; count=0; expiresAt=$null; source='Claude api/oauth/usage (cedar_ember)' }
         }
         [pscustomobject]@{id="row-$i"; seatId=$seatId; tool=$tool; score=$scores[$seatId]
+            weeklySeconds=604800; sessionSeconds=$(if ($null -ne $session) { 18000 })
+            subscription=$(if ($i -eq 9) { [pscustomobject]@{plan='Example plan'; extraUsedCents=$null; extraCapCents=500; capSource='owner'; prepaidCents=250; sessionOffered=$false} })
             name=$name; machine=$machine; weekly=$weekly; weeklyWhole=[bool]$whole; fiveHour=$session; fiveHourWhole=[bool]$whole; stale=($null -eq $weekly)
             activeLimit=$activeLimit; weeklyAll=$weeklyAllObj; weeklyFable=$weeklyFableObj
             pace2h=$(if ($null -ne $weekly) { $shortRates[$i] }); pace2hPartial=($i -eq 2)

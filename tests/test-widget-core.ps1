@@ -772,12 +772,14 @@ Check '--probe: a failed collector exits 5 and the report goes to stdout without
 # function tests and --render never run Start-Widget. Own app name (mutex, folder) so an installed widget can't
 # collide, the fake collector from --probe, a fake LOCALAPPDATA.
 $suDir = Join-Path $Root 'startup'; [void](New-Item -ItemType Directory -Path $suDir -Force)
-$suSrc = [IO.File]::ReadAllText($Widget) -replace "(?m)^(\`$script:AppName\s*=\s*)'[^']+'", "`$1'PantheonWidgetSmokeTest'"
+# Concurrent test runs share the Windows session, so each needs a distinct widget mutex.
+$suName = 'PantheonWidgetSmokeTest' + [Guid]::NewGuid().ToString('N')
+$suSrc = [IO.File]::ReadAllText($Widget) -replace "(?m)^(\`$script:AppName\s*=\s*)'[^']+'", "`$1'$suName'"
 [IO.File]::WriteAllText((Join-Path $suDir 'pantheon-widget.ps1'), $suSrc, (New-Object Text.UTF8Encoding($true)))
 [IO.File]::WriteAllText((Join-Path $suDir 'pantheon-usage.ps1'), $fakeCollector, (New-Object Text.UTF8Encoding($true)))
 foreach ($helper in 'pantheon-view.ps1', 'pantheon-alerts.ps1') { Copy-Item -LiteralPath (Join-Path $Dir $helper) -Destination $suDir }
 $suLad = Join-Path $Root 'startup-lad'; [void](New-Item -ItemType Directory -Path $suLad -Force)
-$suLog = Join-Path $suLad 'PantheonWidgetSmokeTest\widget.log'
+$suLog = Join-Path $suLad "$suName\widget.log"
 $suProc = $null; $suStarted = $false; $suAlive = $false; $suLines = ''
 try {
     $env:LOCALAPPDATA = $suLad; $env:PROBE_FAKE_EXIT = '0'

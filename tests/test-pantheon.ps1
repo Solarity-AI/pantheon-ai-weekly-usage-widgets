@@ -48,9 +48,47 @@ $grokReadings = @(
     Reading 'east' 'grok' 15 @((Window 'Week' 'weekly' 34)) $null
     Reading 'east' 'codex' 1 @((Window 'Week' 'weekly' 80)) $null
 )
+$grokReadings[1].windows[0] | Add-Member -NotePropertyName windowSeconds -NotePropertyValue 604800
+$grokReadings[1] | Add-Member -NotePropertyName subscription -NotePropertyValue ([pscustomobject]@{
+    plan='Example plan'; sessionOffered=$false; extraUsedCents=$null; extraCapCents=500; capSource='owner'; prepaidCents=250
+})
 $grokRows = @(Get-PantheonRows $grokSeat $grokReadings @() $now $false)
 Check 'Kronos shows the latest Grok week across machines as one seat' ($grokRows.Count -eq 1 -and
     $grokRows[0].name -eq 'Kronos' -and $grokRows[0].weekly -eq 34 -and $null -eq $grokRows[0].fiveHour) $grokRows.Count
+$grok = $grokRows[0]
+Check 'the newest Grok reading carries the provider window, plan, spending cap and separate prepaid credit' (
+    $grok.weeklySeconds -eq 604800 -and $grok.tool -eq 'grok' -and $grok.subscription.plan -eq 'Example plan' -and
+    $grok.subscription.sessionOffered -eq $false -and $null -eq $grok.subscription.extraUsedCents -and
+    $grok.subscription.extraCapCents -eq 500 -and $grok.subscription.capSource -eq 'owner' -and
+    $grok.subscription.prepaidCents -eq 250) $grok.subscription.plan
+# The widget and collector exchange JSON across processes. In Windows PowerShell a value
+# that compares equal to $null can still turn into an empty object during serialization.
+$grokWire = (ConvertTo-Json -InputObject @{seats=$grokRows} -Depth 9 -Compress) | ConvertFrom-Json
+Check 'an absent spend survives the actual collector JSON boundary as null' (
+    $null -eq $grokWire.seats[0].subscription.extraUsedCents -and $grokWire.seats[0].subscription.extraCapCents -eq 500 -and
+    $null -eq $grokWire.seats[0].sessionSeconds -and $grokWire.seats[0].subscription.sessionOffered -eq $false) ''
+$grokSaved = Get-PantheonRows $grokSeat @() $grokWire.seats $now $true
+Check 'the cached Grok measurement keeps its age and subscription details' (
+    $grokSaved.stale -and $grokSaved.lastRead -eq $grok.lastRead -and $grokSaved.weeklySeconds -eq 604800 -and
+    $grokSaved.subscription.plan -eq 'Example plan' -and $null -eq $grokSaved.subscription.extraUsedCents) $grokSaved.lastRead
+$grokReadings[1].subscription.extraUsedCents = 0
+$grokReadings[1].subscription.extraCapCents = 450
+$grokReadings[1].subscription.capSource = 'provider'
+$grokReadings[1].subscription.sessionOffered = $true
+$grokReadings[1].windows += Window 'Session' 'session' 0
+$grokReadings[1].windows[1] | Add-Member -NotePropertyName windowSeconds -NotePropertyValue 14400
+$zeroGrok = Get-PantheonRows $grokSeat $grokReadings @() $now $false
+Check 'a provider can report real zero spend, a real session and the actual duration independently' (
+    $null -ne $zeroGrok.subscription.extraUsedCents -and $zeroGrok.subscription.extraUsedCents -eq 0 -and
+    $zeroGrok.subscription.extraCapCents -eq 450 -and $zeroGrok.subscription.capSource -eq 'provider' -and
+    $null -ne $zeroGrok.fiveHour -and $zeroGrok.fiveHour -eq 0 -and $zeroGrok.sessionSeconds -eq 14400) $zeroGrok.sessionSeconds
+$invalidCents = ConvertFrom-PantheonSubscription ([pscustomobject]@{extraUsedCents=-1;extraCapCents='0';prepaidCents=2.5})
+Check 'missing or malformed currency values stay unknown' (
+    $null -eq $invalidCents.extraUsedCents -and $null -eq $invalidCents.extraCapCents -and $null -eq $invalidCents.prepaidCents) ''
+$emptyPlan = (ConvertTo-Json -InputObject $invalidCents -Depth 9 -Compress) | ConvertFrom-Json
+Check 'all unavailable subscription fields remain null after writing the cache' (
+    $null -eq $emptyPlan.plan -and $null -eq $emptyPlan.capSource -and $null -eq $emptyPlan.sessionOffered -and
+    $null -eq $emptyPlan.extraUsedCents -and $null -eq $emptyPlan.extraCapCents -and $null -eq $emptyPlan.prepaidCents) ''
 $missingGrok = Get-PantheonRows $grokSeat @() @() $now $false
 Check 'a Grok seat without a weekly reading stays unknown' ($missingGrok.stale -and $null -eq $missingGrok.weekly) $missingGrok.weekly
 
@@ -464,7 +502,7 @@ foreach ($rate in 0, 1, 2) {
     $sample.pace2h = $rate
     $safe = Get-PantheonForecast $sample $true $noon
     Check "a rate of $rate lasting to or beyond reset has no warning or made-up lead" (
-        $safe.runsOut -eq '✅ lasts to reset' -and $safe.beforeReset -eq '—' -and -not $safe.warning) $safe.runsOut
+        $safe.runsOut -eq '✅ lasts to reset' -and $safe.beforeReset -eq 'On track' -and -not $safe.warning) $safe.runsOut
 }
 $sample.pace2h = 2.001
 $soon = Get-PantheonForecast $sample $true $noon
@@ -473,22 +511,22 @@ Check 'a small positive lead warns even when it is under 1 h, without first roun
 $sample.pace2h = $null
 $missing = Get-PantheonForecast $sample $true $noon
 Check 'a missing short rate never borrows the known daily rate' (
-    $missing.runsOut -eq '—' -and $missing.beforeReset -eq '—' -and -not $missing.warning -and $missing.detail -like '*2 h · —*24 h*1.0%/h*') $missing.detail
+    $missing.runsOut -eq 'No history' -and $missing.beforeReset -eq 'No history' -and -not $missing.warning -and $missing.detail -like '*2 h · No history*24 h*1.0%/h*') $missing.detail
 $sample.pace24h = $null
 $sample.weekly = 100
 $full = Get-PantheonForecast $sample $true $noon
 Check 'already used up wins even without a rate, with no invented exhaustion time' (
-    $full.runsOut -eq 'used up' -and $full.beforeReset -eq '—' -and -not $full.warning) $full.runsOut
-Check 'an old full reading cannot claim exhaustion' ((Get-PantheonForecast $sample $false $noon).runsOut -eq '—') ''
+    $full.runsOut -eq 'used up' -and $full.beforeReset -eq 'Time unknown' -and -not $full.warning) $full.runsOut
+Check 'an old full reading cannot claim exhaustion' ((Get-PantheonForecast $sample $false $noon).runsOut -eq 'Stale') ''
 $sample.weekly = $null
 $sample.pace2h = 5
-Check 'missing usage does not predict a time' ((Get-PantheonForecast $sample $true $noon).runsOut -eq '—') ''
+Check 'missing usage does not predict a time' ((Get-PantheonForecast $sample $true $noon).runsOut -eq 'Waiting') ''
 $sample.weekly = 80
 foreach ($reset in $null, $noon, ($noon - 1)) {
     $sample.reset = $reset
     $unknown = Get-PantheonForecast $sample $true $noon
     Check "no forecast with an unknown or expired reset ($reset)" (
-        $unknown.runsOut -eq '—' -and $unknown.beforeReset -eq '—' -and -not $unknown.warning) $unknown.runsOut
+        $unknown.runsOut -eq 'Waiting' -and $unknown.beforeReset -eq 'Waiting' -and -not $unknown.warning) $unknown.runsOut
 }
 $spring = [DateTimeOffset]::Parse('2026-03-08T07:30:00Z').ToUnixTimeSeconds()
 $jump = Get-PantheonRunout 95 5 ($spring + 25 * $hour) $spring $spring $false
@@ -498,6 +536,12 @@ $late = [DateTimeOffset]::Parse('2026-07-02T04:30:00Z').ToUnixTimeSeconds()
 $overnight = Get-PantheonRunout 97 3 ($late + 2 * $hour) $late $late $false
 Check 'a change of Central day adds the weekday even within a single universal day' (
     $overnight.runsOut -eq 'Thu 00:30' -and $overnight.beforeReset -eq '0 d 1 h') $overnight.runsOut
+$rateLabels = @(foreach ($rate in 0, 0.25, 2.6, 98.99, 99, 99.876, 100) {
+    $seat = @{tool='grok';weekly=34;lastRead=$noon;reset=($noon + 48 * $hour);pace2h=$rate}
+    ((Get-PantheonForecast $seat $true $noon).detail -split '[\r\n]')[0] -replace '^Last 2 h · ','' -replace ' →.*$',''
+})
+Check 'Grok hourly rates retain positive sub-percent usage and reserve 2 decimals for the 99 percent band' (
+    ($rateLabels -join '|') -eq '0%/h|<1%/h|3%/h|98%/h|99.00%/h|99.87%/h|100%/h') ($rateLabels -join '|')
 $failed = @($checks | Where-Object { -not $_.OK })
 foreach ($check in $failed) { Write-Host "FAIL $($check.Name): $($check.Detail)" }
 Write-Host ("PASS={0} FAIL={1}" -f ($checks.Count-$failed.Count), $failed.Count)

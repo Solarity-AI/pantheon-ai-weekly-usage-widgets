@@ -61,7 +61,13 @@ Check 'the newest Grok reading carries the provider window, plan, spending cap a
     $grok.subscription.sessionOffered -eq $false -and $null -eq $grok.subscription.extraUsedCents -and
     $grok.subscription.extraCapCents -eq 500 -and $grok.subscription.capSource -eq 'owner' -and
     $grok.subscription.prepaidCents -eq 250) $grok.subscription.plan
-$grokSaved = Get-PantheonRows $grokSeat @() $grokRows $now $true
+# The widget and collector exchange JSON across processes. In Windows PowerShell a value
+# that compares equal to $null can still turn into an empty object during serialization.
+$grokWire = (ConvertTo-Json -InputObject @{seats=$grokRows} -Depth 9 -Compress) | ConvertFrom-Json
+Check 'an absent spend survives the actual collector JSON boundary as null' (
+    $null -eq $grokWire.seats[0].subscription.extraUsedCents -and $grokWire.seats[0].subscription.extraCapCents -eq 500 -and
+    $null -eq $grokWire.seats[0].sessionSeconds -and $grokWire.seats[0].subscription.sessionOffered -eq $false) ''
+$grokSaved = Get-PantheonRows $grokSeat @() $grokWire.seats $now $true
 Check 'the cached Grok measurement keeps its age and subscription details' (
     $grokSaved.stale -and $grokSaved.lastRead -eq $grok.lastRead -and $grokSaved.weeklySeconds -eq 604800 -and
     $grokSaved.subscription.plan -eq 'Example plan' -and $null -eq $grokSaved.subscription.extraUsedCents) $grokSaved.lastRead
@@ -79,6 +85,10 @@ Check 'a provider can report real zero spend, a real session and the actual dura
 $invalidCents = ConvertFrom-PantheonSubscription ([pscustomobject]@{extraUsedCents=-1;extraCapCents='0';prepaidCents=2.5})
 Check 'missing or malformed currency values stay unknown' (
     $null -eq $invalidCents.extraUsedCents -and $null -eq $invalidCents.extraCapCents -and $null -eq $invalidCents.prepaidCents) ''
+$emptyPlan = (ConvertTo-Json -InputObject $invalidCents -Depth 9 -Compress) | ConvertFrom-Json
+Check 'all unavailable subscription fields remain null after writing the cache' (
+    $null -eq $emptyPlan.plan -and $null -eq $emptyPlan.capSource -and $null -eq $emptyPlan.sessionOffered -and
+    $null -eq $emptyPlan.extraUsedCents -and $null -eq $emptyPlan.extraCapCents -and $null -eq $emptyPlan.prepaidCents) ''
 $missingGrok = Get-PantheonRows $grokSeat @() @() $now $false
 Check 'a Grok seat without a weekly reading stays unknown' ($missingGrok.stale -and $null -eq $missingGrok.weekly) $missingGrok.weekly
 

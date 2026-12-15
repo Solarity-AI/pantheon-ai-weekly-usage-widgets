@@ -49,17 +49,20 @@ function Get-PantheonInteger($Value, [long]$Minimum = 0) {
     if ((Test-PantheonNumber $Value) -and $Value -ge $Minimum -and $Value -le 9007199254740991 -and $Value -eq [Math]::Floor([double]$Value)) {
         return [long]$Value
     }
+    # Windows PowerShell 5.1 writes an empty function result as {} inside an object.
+    # The widget reads the snapshot in a different process and needs an actual JSON null.
+    return $null
 }
 
 function ConvertFrom-PantheonSubscription($Raw) {
     if ($null -eq $Raw) { return $null }
     return [pscustomobject]@{
-        plan = $(if ($Raw.plan -is [string] -and $Raw.plan.Trim()) { $Raw.plan.Trim() })
+        plan = $(if ($Raw.plan -is [string] -and $Raw.plan.Trim()) { $Raw.plan.Trim() } else { $null })
         extraUsedCents = Get-PantheonInteger $Raw.extraUsedCents
         extraCapCents = Get-PantheonInteger $Raw.extraCapCents
-        capSource = $(if ($Raw.capSource -in 'owner','provider') { [string]$Raw.capSource })
+        capSource = $(if ($Raw.capSource -in 'owner','provider') { [string]$Raw.capSource } else { $null })
         prepaidCents = Get-PantheonInteger $Raw.prepaidCents
-        sessionOffered = $(if ($Raw.sessionOffered -is [bool]) { $Raw.sessionOffered })
+        sessionOffered = $(if ($Raw.sessionOffered -is [bool]) { $Raw.sessionOffered } else { $null })
     }
 }
 

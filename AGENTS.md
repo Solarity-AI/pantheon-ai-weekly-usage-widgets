@@ -91,6 +91,7 @@ There is no single-test command; the smallest check per change (run each script 
 - Each user-visible change adds 1 line under `## Unreleased` in `CHANGELOG.md`, in the form
   `**Fixed (Windows):** …` (or `Added`, `Changed`, `Removed`).
 - Never paste tokens or Olympus and Company Dashboard credentials.
+- Data pages: a page whose list or table can grow past about 20 items ships with every data operation that fits its data: search, filters, sorting, grouping, paging or "show more", a count ("12 of 340"), bulk actions and filter state kept in the address; check this whenever such a page is built or changed.
 
 ## Shipping
 

@@ -35,4 +35,9 @@
     Check 'a new weekly window can alert again' (@(Get-PantheonAlerts $data $settings $sent $now).Count -eq 1) ''
     $settings.snooze_until = $epoch + 60
     Check 'snoozing applies to all seats' (@(Get-PantheonAlerts $data $settings @{} $now).Count -eq 0) ''
+    $settings.snooze_until = 0
+    $fableSeat = @{ id = 'sol'; name = 'Sol'; activeLimit = 'fable'; weekly = 82.4; weeklyWhole = $false; lastRead = $epoch; reset = $epoch + 172800; stale = $false }
+    $fableDue = @(Get-PantheonAlerts @{ status = 'ok'; seats = @($fableSeat) } $settings @{} $now)
+    Check 'a Claude seat driven by Fable alerts with Fable label and namespaced key' (
+        $fableDue.Count -eq 1 -and $fableDue[0].title -like 'Sol · Fable*82%*' -and $fableDue[0].keys[0] -like 'sol/fable/*') ($fableDue.title -join ', ')
 }

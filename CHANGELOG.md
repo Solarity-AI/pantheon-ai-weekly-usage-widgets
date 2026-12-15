@@ -4,6 +4,12 @@ Each release is listed here, newest first. The version is `$script:Version` in `
 
 ## Unreleased
 
+## 1.28.0 (2026-12-14)
+
+**Added (Windows, macOS):** Claude seats now track both weekly limits — all models and Fable (`limits[]` `weekly_scoped` in the macOS widget as well as Windows collectors). In the normal overview and taskbar pill, each Claude account shows whichever weekly limit is more used, tagging Fable clearly with a `Fable` badge when Fable leads (ties and unavailable Fable fall back to all models, and reset, pace and alerts follow the shown limit). In the extended detail view, Claude accounts always show both `Week · all models` and `Week · Fable` (or `Not available` when the provider does not report it, never `0%`).
+
+**Improved (Windows):** the overview's Account column is sized to the longest account name (wrapping long sub-lines cleanly underneath) and gives the freed width to the remaining columns — Reset first — eliminating cramped spacing and detail-view clipping.
+
 ## 1.27.0 (2026-12-14)
 
 **Changed (Windows):** every percentage in the taskbar pill, overview, seat detail, chart, tooltips and alerts now shows as a whole number (values under 99 never round up to 99; 100 shows as `100%`) except in `[99, 100)`, which truncates to 2 decimals (such as `99.37%`). The `≈` whole-percent marker is dropped wherever only whole numbers are shown; stored readings keep 2-decimal precision and `wholePercent` flags.

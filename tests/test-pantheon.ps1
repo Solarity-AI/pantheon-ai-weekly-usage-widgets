@@ -96,6 +96,49 @@ Check 'each Antigravity pool carries its own recent use' (
 Check 'a reading without recent use leaves both spans unknown and says so' (
     -not $rows[1].stale -and $null -eq $rows[1].last6h -and $null -eq $rows[1].last24h -and
     $rows[1].last6hNote -eq 'Olympus sent no value for this span.' -and $rows[1].last24hNote -eq $rows[1].last6hNote) $rows[1].last6hNote
+# Claude weekly Fable limit selection: higher used % wins in normal view; ties and unavailable Fable fall back to all models.
+function FableWindow($used, $resetOffset, $h6, $h24, $p2) {
+    $w = [pscustomobject]@{ id='scoped:seven_day_fable'; name='Fable'; kind='weekly'; usedPercent=$used; resetsAt=(At $resetOffset); wholePercent=$false
+        usedLast6h=$h6; usedLast24h=$h24; usedLast6hNote=$null; usedLast24hNote=$null; pace2h=$p2; pace2hPartial=$false; pace24h=0.5 }
+    return $w
+}
+$fableWinsAll = @(
+    Reading 'station-a' 'claude' 20 @(
+        (RecentWindow 'Week' 3.4 0.5 2.0 $null),
+        (FableWindow 6.7 14400 2.1 5.4 1.8),
+        (Window 'Session' 'session' 11)) $null
+)
+$fableMore = @(Get-PantheonRows $seats $fableWinsAll @() $now $false) | Where-Object id -eq 'alpha'
+Check 'Claude Fable more used -> activeLimit is fable, and weekly/reset/6h/24h/pace follow Fable while keeping both limits' (
+    $fableMore.activeLimit -eq 'fable' -and $fableMore.weekly -eq 6.7 -and $fableMore.reset -eq ($now + 14400) -and
+    $fableMore.last6h -eq 2.1 -and $fableMore.last24h -eq 5.4 -and $fableMore.pace2h -eq 1.8 -and
+    $fableMore.weeklyAll.used -eq 3.4 -and $fableMore.weeklyFable.used -eq 6.7 -and $fableMore.scoped.Count -eq 0) "$($fableMore.activeLimit)/$($fableMore.weekly)"
+
+$allMoreReadings = @(
+    Reading 'station-a' 'claude' 20 @(
+        (RecentWindow 'Week' 59.6 6.2 21.0 $null),
+        (FableWindow 18.8 14400 1.0 4.0 0.4)) $null
+)
+$allMore = @(Get-PantheonRows $seats $allMoreReadings @() $now $false) | Where-Object id -eq 'alpha'
+Check 'Claude all models more used -> activeLimit is all while keeping weeklyFable for extended view' (
+    $allMore.activeLimit -eq 'all' -and $allMore.weekly -eq 59.6 -and $allMore.reset -eq ($now + 7200) -and
+    $allMore.weeklyAll.used -eq 59.6 -and $allMore.weeklyFable.used -eq 18.8) "$($allMore.activeLimit)/$($allMore.weekly)"
+
+$tieReadings = @(
+    Reading 'station-a' 'claude' 20 @(
+        (RecentWindow 'Week' 27.0 2.0 8.0 $null),
+        (FableWindow 27.0 14400 3.0 9.0 1.2)) $null
+)
+$tieRow = @(Get-PantheonRows $seats $tieReadings @() $now $false) | Where-Object id -eq 'alpha'
+Check 'Claude tie between all models and Fable -> shows all models' (
+    $tieRow.activeLimit -eq 'all' -and $tieRow.weekly -eq 27.0 -and $tieRow.reset -eq ($now + 7200)) "$($tieRow.activeLimit)/$($tieRow.reset)"
+
+$noFableReadings = @(
+    Reading 'station-a' 'claude' 20 @((RecentWindow 'Week' 14.5 1.1 3.3 $null)) $null
+)
+$noFable = @(Get-PantheonRows $seats $noFableReadings @() $now $false) | Where-Object id -eq 'alpha'
+Check 'Claude without Fable -> shows all models and leaves weeklyFable null, never 0' (
+    $noFable.activeLimit -eq 'all' -and $noFable.weekly -eq 14.5 -and $null -eq $noFable.weeklyFable) "$($noFable.activeLimit)/$($noFable.weeklyFable)"
 $recentOffline = @(Get-PantheonRows $seats @() $recent $now $true)
 Check 'a saved row has no recent use: both spans unknown with the reason' (
     @($recentOffline | Where-Object { $null -ne $_.last6h -or $null -ne $_.last24h -or $_.last6hNote -notlike 'No current reading*' -or $_.last24hNote -notlike 'No current reading*' }).Count -eq 0 -and

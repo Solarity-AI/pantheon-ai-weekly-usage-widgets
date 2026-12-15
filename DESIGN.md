@@ -40,19 +40,19 @@ Pantheon’s Windows overview and seat detail fill the monitor’s work area abo
 seats, highest weekly usage first, with 10 columns. Account, Weekly, Resets, Last 6 h and Last 24 h
 come first, followed by Runs out, Before reset, 5-hour, Score and Reset.
 
-The account column fits the longest name or sub-line plus 48 screen pixels. Each value column fits
-its widest value or header, with both aligned on the right. The columns share the remaining space evenly
+The account column fits the longest account name (plus its 10 DIP dot and 18 screen pixels of room) and wraps long sub-lines cleanly underneath without truncation, freeing width for the remaining columns — giving Reset priority room first. Each value column fits
+its widest value or header (Reset keeps a 54 DIP minimum box), with both aligned on the right. The columns share the remaining space evenly
 between the value blocks, up to 160 screen pixels between neighbours. The arrow uses any space left over
 and ends at the right edge. The rows’ rules fill the card from edge to edge with at most 48 screen pixels
 of outer margin (about 22 on both sides from the card’s padding and hairline). The title row and footer share the list's edges. From a 760 DIP
-card the overview grows with the screen until its rows (about 54 DIP each) fill the card's height, from 1× up to 2.4×
-(`Get-PantheonScale`), lowered only when the columns' content would not fit the width: about 1.3× on a 1536 × 960
-laptop and 2× on a 2560 × 1440 monitor. Each row is at least 52 DIP; the
+card the overview grows with the screen until its rows (about 64 DIP each) fill the card's height, from 1× up to 2.4×
+(`Get-PantheonScale`), lowered only when the columns' content would not fit the width: about 1.0× on a 1536 × 960
+laptop and 1.6× on a 2560 × 1440 monitor. Each row is at least 52 DIP; the
 rows share the list’s height (up to 92 DIP each). Every row, the last one too, ends in the same 1 DIP rule that runs
 straight to both ends (square row corners, so the rule does not bend or thin at its ends), and the footer sits right
 under the last rule with no second hairline and no empty band. A row holds a 10 DIP dot in the account’s hue, the
 account name and a muted sub-line: the machine, the pace word and "read 3m ago" ("saved reading from 2h 0m ago" when
-the reading is old). Resets is the seat's weekly reset in the PC's local time, "Fri 09:51" (16 DIP semibold, neutral
+the reading is old). For Claude accounts, the normal overview and taskbar pill show whichever of the two weekly limits (all models vs Fable) is more used, marking Fable with a `Fable` tag beside the percentage when Fable leads (ties and unavailable Fable fall back to all models, and reset, pace and alerts follow the shown limit); the extended detail view always shows both `Week · all models` and `Week · Fable` (`Not available` when absent, never `0%`). Resets is the seat's weekly reset in the PC's local time, "Fri 09:51" (16 DIP semibold, neutral
 text, not a level colour; a muted dash when unknown or already passed), each pool of a shared seat with its own; it is
 said once, so the sub-line no longer repeats it. Last 6 h and Last 24 h say how much of the seat's weekly limit was
 used in the last 6 and 24 hours, as whole numbers except in `[99, 100)` where 2 truncated decimals are shown ("99.37%"), as Olympus works them out from its

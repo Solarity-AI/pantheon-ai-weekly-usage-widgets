@@ -53,6 +53,23 @@ func selfTest() -> Int32 {
     check("unknown seven_day_* key kept with its own name", r?.scoped.contains { $0.name == "New Model" && $0.used == 5 } == true)
     check("Unix-seconds reset parsed", r?.scoped.first { $0.id == "seven_day_new_model" }?.resetsAt?.timeIntervalSince1970 == 1_795_143_581)
     check("extra usage read", r?.extra?.enabled == true && r?.extra?.utilization == 25)
+    // limits[] array: Fable weekly scoped limit with percent_precise, plus cedar_ember redeemable resets.
+    let limitsBody = """
+    {"five_hour":{"utilization":12,"utilization_precise":11.8,"resets_at":"2026-11-17T14:00:00+00:00"},
+     "seven_day":{"utilization":3,"utilization_precise":3.4,"resets_at":"2026-11-24T20:00:00+00:00"},
+     "limits":[
+       {"kind":"weekly_all","group":"weekly","percent":3,"percent_precise":3.4,"resets_at":"2026-11-24T20:00:00+00:00","scope":{"model":null,"surface":null}},
+       {"kind":"weekly_scoped","group":"weekly","percent":7,"percent_precise":6.7,"resets_at":"2026-11-24T20:00:00+00:00","scope":{"model":{"id":null,"display_name":"Fable"},"surface":null}}
+     ],
+     "cedar_ember":{"grants":[{"gives_back_weekly":true,"resets_left":1,"ends_at":"2026-12-31T00:00:00Z","paused":false}]}}
+    """
+    let rf = parseUsage(limitsBody.data(using: .utf8)!, now: now)
+    let fable = rf?.scoped.first { $0.id == "seven_day_fable" }
+    check("limits[] Fable parsed with percent_precise (6.7%) and reset", fable?.name == "Fable" && fable?.kind == "weekly" && fable?.used == 6.7 && fable?.wholePercent == false && fable?.resetsAt != nil)
+    check("utilization_precise keeps fractional precision on seven_day", rf?.weekly?.used == 3.4 && rf?.weekly?.wholePercent == false)
+    check("cedar_ember parsed as redeemable resets", rf?.redeemableResets?.status == "available" && rf?.redeemableResets?.count == 1)
+    let noFable = parseUsage(#"{"seven_day":{"utilization":20,"resets_at":"2026-11-24T20:00:00Z"},"limits":[]}"#.data(using: .utf8)!, now: now)
+    check("absent Fable in limits[] is never fabricated", noFable?.scoped.isEmpty == true && noFable?.redeemableResets?.status == "unreadable")
     // After a reset with no use since, both main windows come back null: 0% used, reset after first use (#334).
     let nul = parseUsage(#"{"five_hour":null,"seven_day":null,"seven_day_opus":null}"#.data(using: .utf8)!, now: now)
     check("null seven_day -> weekly 0% used, no reset", nul?.weekly?.used == 0 && nul?.weekly?.resetsAt == nil && nul?.weekly?.kind == "weekly")

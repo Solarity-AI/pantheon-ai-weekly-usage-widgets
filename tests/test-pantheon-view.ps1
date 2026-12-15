@@ -88,6 +88,9 @@ foreach ($width in 360, 1536, 2560) {
             $resetLabel = @($limit.Children[-1].Children | Where-Object { $_.Text -like 'Resets *' })[0]
             Check "the full reset time can wrap beside the daily trend at $width px" (
                 $resetLabel.TextWrapping -eq 'Wrap' -and $resetLabel.TextTrimming -eq 'None') $resetLabel.Text
+            $limitTitles = @($script:UI.Rows.Children | ForEach-Object { $_.Children[0].Children[1].Text })
+            Check "Claude detail view shows both Week · all models and Week · Fable at $width px" (
+                $limitTitles[0] -eq 'Week · all models' -and $limitTitles[1] -eq 'Week · Fable') ($limitTitles -join ' | ')
             Check "limit and pace details contain no progress bars at $width px" (
                 @($limit.Children | Where-Object { $_ -is [Windows.Controls.DockPanel] }).Count -eq $limit.Children.Count -and
                 $null -eq $script:UI.PaceBarHost.Child) $limit.Children.Count
@@ -264,19 +267,28 @@ foreach ($width in 360, 1536, 2560) {
                 $script:UI.Card.BorderBrush -is [Windows.Media.LinearGradientBrush] -and $script:UI.Card.BorderThickness.Left -eq 1.5 -and
                 $rimStops[0] -eq '22D3EE' -and $rimStops[-1] -eq 'FB923C' -and $rimStops.Count -ge 5 -and
                 $script:UI.Card.CornerRadius.TopLeft -eq 16) ($rimStops -join ',')
-            # Measure each column's content and keep the same gap between adjacent value blocks.
+            # Measure each column's content: Account is sized to Dot + longest account name (not the wrapped sub-line),
+            # freeing width for the value columns (Reset first).
             $grid = $list.Children[0]
             $defs = @($grid.ColumnDefinitions | ForEach-Object { $_.ActualWidth })
-            $identityWidths = @($buttons | ForEach-Object {
-                $who = & $cell $_.Content 'Who'
-                $who.Measure([Windows.Size]::new([double]::PositiveInfinity, [double]::PositiveInfinity)); $who.DesiredSize.Width })
-            $longest = ($identityWidths | Measure-Object -Maximum).Maximum
-            Check "the account column fits its longest name and sub-line plus 48 px at $width px" (
-                [Math]::Abs($defs[0] - [Math]::Ceiling($longest + 48 / ($script:PantheonScale * $layout.zoom))) -le 1) "$($defs[0]) for $longest"
+            $accountNameWidths = @($buttons | ForEach-Object {
+                $a = & $cell $_.Content 'Account'
+                $a.Measure([Windows.Size]::new([double]::PositiveInfinity, [double]::PositiveInfinity)); 22.0 + $a.DesiredSize.Width })
+            $longestName = ($accountNameWidths | Measure-Object -Maximum).Maximum
+            Check "the account column fits its longest account name plus compact room (never inflated by sub-line) at $width px" (
+                [Math]::Abs($defs[0] - [Math]::Ceiling($longestName + 18 / ($script:PantheonScale * $layout.zoom))) -le 1) "$($defs[0]) for $longestName"
+            # Vega (row-4) has Fable > all models, so its Weekly cell carries a Fable tag beside the percentage.
+            $vegaRow = ($buttons | Where-Object Tag -eq 'row-4').Content
+            $vegaWeekly = & $cell $vegaRow 'Weekly'
+            $vegaTag = [Windows.LogicalTreeHelper]::FindLogicalNode($vegaWeekly, 'LimitTag')
+            $atlasTag = [Windows.LogicalTreeHelper]::FindLogicalNode((& $cell $savedRow 'Weekly'), 'LimitTag')
+            Check "Claude Fable-leading row shows Fable tag beside percentage, all-models-leading omits it, at $width px" (
+                $null -ne $vegaTag -and $vegaTag.Child.Text -eq 'Fable' -and $vegaWeekly.ToolTip -like 'Fable weekly limit*' -and
+                $null -eq $atlasTag) ($vegaWeekly.ToolTip)
             $arrowRight = @($buttons | ForEach-Object { $a = & $cell $_.Content 'Arrow'
                 $a.TranslatePoint([Windows.Point]::new($a.ActualWidth, 0), $grid).X } | Measure-Object -Minimum).Minimum
-            Check "the forecast has room for its text and the arrow ends at the row's right edge at $width px" (
-                $defs.Count -eq 11 -and $defs[5] -gt $defs[1] -and $defs[-1] -ge 24 -and
+            Check "the forecast and Reset columns have room and the arrow ends at the row's right edge at $width px" (
+                $defs.Count -eq 11 -and $defs[5] -gt $defs[1] -and $defs[9] -ge 72 -and $defs[-1] -ge 28 -and
                 [Math]::Abs(($defs | Measure-Object -Sum).Sum - $grid.ActualWidth) -lt 1 -and
                 [Math]::Abs($arrowRight - $grid.ActualWidth) -le 1) ($defs -join ',')
             # The rows' rules run from edge to edge of the card: no outer margin passes 48 screen pixels (the card's
@@ -293,8 +305,8 @@ foreach ($width in 360, 1536, 2560) {
                 $boxes = @($buttons | ForEach-Object { $e = & $cell $_.Content $Name
                     $x = $e.TranslatePoint([Windows.Point]::new(0, 0), $grid).X; ,@($x, ($x + $e.ActualWidth)) })
                 ,@(($boxes | ForEach-Object { $_[0] } | Measure-Object -Minimum).Minimum, ($boxes | ForEach-Object { $_[1] } | Measure-Object -Maximum).Maximum) }
-            $accountEnd = @($buttons | ForEach-Object { $w = & $cell $_.Content 'Who'
-                $w.TranslatePoint([Windows.Point]::new(0, 0), $grid).X + $w.DesiredSize.Width } | Measure-Object -Maximum).Maximum
+            $accountEnd = @($buttons | ForEach-Object { $a = & $cell $_.Content 'Account'
+                $a.TranslatePoint([Windows.Point]::new(0, 0), $grid).X + $a.DesiredSize.Width } | Measure-Object -Maximum).Maximum
             $spans = @((& $extent 'Weekly'), (& $extent 'Reset'), (& $extent 'Last6h'), (& $extent 'Last24h'), (& $extent 'RunsOut'), (& $extent 'BeforeReset'), (& $extent 'Session'), (& $extent 'Score'), (& $extent 'RedeemableReset'), (& $extent 'Arrow'))
             # Each header ends exactly on its values' right edge (#457), and the account text, the 9 value blocks and
             # their headers sit at most 160 screen pixels apart.
@@ -322,9 +334,8 @@ foreach ($width in 360, 1536, 2560) {
             Check "no name or value is cut at $width px" ($cut.Count -eq 0) ($cut -join ', ')
             $clipped = @($buttons | Where-Object {
                 $detail = & $cell $_.Content 'Detail'
-                $detail.Measure([Windows.Size]::new([double]::PositiveInfinity, [double]::PositiveInfinity))
-                $detail.DesiredSize.Width -gt $detail.ActualWidth + 0.5 })
-            Check "no sub-line is cut at $width px" ($clipped.Count -eq 0) $clipped.Count
+                $detail.TextTrimming -ne 'None' -or $detail.ActualHeight -gt $_.ActualHeight })
+            Check "wrapped sub-lines never truncate with ellipsis or overflow their row at $width px" ($clipped.Count -eq 0) $clipped.Count
             $viewer = $script:UI.PantheonScroll
             $lastBottom = $buttons[-1].TranslatePoint([Windows.Point]::new(0, $buttons[-1].ActualHeight), $viewer).Y
             $footerTop = $script:UI.FooterText.TranslatePoint([Windows.Point]::new(0, 0), $viewer).Y
@@ -473,4 +484,22 @@ Check 'TC-468 the seat chip says 1 seat, not 1 seats' (($chips -join ' / ') -eq 
 # A loss that rounds to 0.0 points reads "Full points", like any smaller loss; it never reads "−0 pts".
 $lost = @(0.04, 0.05, 0.06) | ForEach-Object { Format-PantheonLost $_ }
 Check 'TC-470 a score part never reads minus 0 pts' (($lost -join ' / ') -eq 'Full points / Full points / −0.1 pts') ($lost -join ' / ')
+# Extended detail view for Claude without Fable shows Not available (never 0%), and non-Claude keeps Weekly limit.
+Set-CardLayout (Get-CardLayout 1536 960 1536 872)
+$lyraData = New-PantheonRenderData 'sample' $clock
+$script:PantheonSelected = 'row-5'
+$script:UI.Rows.Children.Clear(); $script:UI.HeroLines.Children.Clear(); $script:UI.PaceLines.Children.Clear()
+Update-PantheonView $lyraData $theme @{} $clock
+$lyraTitles = @($script:UI.Rows.Children | ForEach-Object { $_.Children[0].Children[1].Text })
+$lyraFableChip = $script:UI.Rows.Children[1].Children[0].Children[0].Child.Text
+Check 'Claude detail without Fable shows Week · all models and Week · Fable Not available (never 0%)' (
+    $lyraTitles[0] -eq 'Week · all models' -and $lyraTitles[1] -eq 'Week · Fable' -and $lyraFableChip -eq 'Not available') "$($lyraTitles -join ',') / $lyraFableChip"
+
+$polarisData = New-PantheonRenderData 'sample' $clock
+$script:PantheonSelected = 'row-6'
+$script:UI.Rows.Children.Clear(); $script:UI.HeroLines.Children.Clear(); $script:UI.PaceLines.Children.Clear()
+Update-PantheonView $polarisData $theme @{} $clock
+$polarisTitles = @($script:UI.Rows.Children | ForEach-Object { $_.Children[0].Children[1].Text })
+Check 'non-Claude seat detail keeps Weekly limit without Week · Fable' (
+    $polarisTitles[0] -eq 'Weekly limit' -and ($polarisTitles -notcontains 'Week · Fable')) ($polarisTitles -join ',')
 . (Join-Path $PSScriptRoot 'test-pantheon-pill.ps1')

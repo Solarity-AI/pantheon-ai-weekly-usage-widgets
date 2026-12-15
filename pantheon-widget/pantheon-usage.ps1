@@ -230,6 +230,64 @@ function Get-PantheonSeatReadings($Seats, $Readings) {
     return $bySeat
 }
 
+function Test-PantheonFableWindow($Window) {
+    if ($null -eq $Window -or $Window.kind -ne 'weekly') { return $false }
+    $name = if ($Window.PSObject.Properties['name'] -and $Window.name) { [string]$Window.name } else { '' }
+    $id = if ($Window.PSObject.Properties['id'] -and $Window.id) { [string]$Window.id } else { '' }
+    return ($name.Trim() -ieq 'Fable' -or $id -imatch '(^|:)seven_day_fable$')
+}
+
+# For a Claude seat, pick whichever weekly limit is MORE USED (higher used %).
+# On a tie or when Fable is not available, show all models.
+function Select-PantheonClaudeWeekly($AllModels, $Fable) {
+    $hasAll = ($null -ne $AllModels -and $null -ne $AllModels.used)
+    $hasFable = ($null -ne $Fable -and $null -ne $Fable.used)
+    if ($hasFable -and (-not $hasAll -or [double]$Fable.used -gt [double]$AllModels.used)) {
+        return @{ activeLimit = 'fable'; active = $Fable }
+    }
+    return @{ activeLimit = 'all'; active = $AllModels }
+}
+
+function ConvertFrom-PantheonWeeklyWindow($Window, [string]$Tool, [long]$Now, [bool]$Stale) {
+    if ($null -eq $Window) { return $null }
+    $used = Get-PantheonPercent $Window.usedPercent
+    $reset = ConvertTo-PantheonTimestamp $Window.resetsAt
+    if ($null -eq $used -or $Window.resetPassed -or ($null -ne $reset -and $reset -le $Now)) { return $null }
+    $whole = Get-PantheonWholePercent $Window $Tool $used
+    $pace2h = $null; $pace24h = $null; $partial = $false
+    $last6h = $null; $last24h = $null
+    $noValue = 'Olympus sent no value for this span.'
+    $last6hNote = 'No current reading, so the recent use is unknown.'
+    $last24hNote = $last6hNote
+    if (-not $Stale) {
+        $pace2h = Get-PantheonRate $Window.pace2h
+        $pace24h = Get-PantheonRate $Window.pace24h
+        $partial = $null -ne $pace2h -and $Window.pace2hPartial -is [bool] -and $Window.pace2hPartial
+        $last6h = Get-PantheonRecentUse $Window.usedLast6h
+        $last24h = Get-PantheonRecentUse $Window.usedLast24h
+        $last6hNote = if ($null -ne $last6h) { '' } elseif ($Window.usedLast6hNote -is [string] -and $Window.usedLast6hNote) { $Window.usedLast6hNote } else { $noValue }
+        $last24hNote = if ($null -ne $last24h) { '' } elseif ($Window.usedLast24hNote -is [string] -and $Window.usedLast24hNote) { $Window.usedLast24hNote } else { $noValue }
+    }
+    return [pscustomobject]@{
+        used = $used; whole = [bool]$whole; reset = $reset
+        pace2h = $pace2h; pace2hPartial = [bool]$partial; pace24h = $pace24h
+        last6h = $last6h; last24h = $last24h; last6hNote = $last6hNote; last24hNote = $last24hNote
+    }
+}
+
+function Update-PantheonHistory($PriorHistory, $PriorReset, $CurrentUsed, $CurrentReset, [long]$Observed, [bool]$UseLive, [long]$Now) {
+    $oldestWeekly = $Now - 604800
+    $list = @(if ($null -ne $PriorHistory -and ($null -eq $CurrentReset -or $CurrentReset -gt $Now) -and
+            ($null -eq $CurrentReset -or ($null -ne $PriorReset -and [Math]::Abs([long]$PriorReset - [long]$CurrentReset) -le 3600))) {
+        foreach ($point in $PriorHistory) {
+            if ($point.t -gt $oldestWeekly -and (-not $UseLive -or $point.t -lt $Observed) -and
+                    ($null -eq $CurrentReset -or $point.t -ge [long]$CurrentReset - 604800)) { $point }
+        }
+    })
+    if ($UseLive -and $null -ne $CurrentUsed) { $list += [pscustomobject]@{ t = $Observed; p = $CurrentUsed } }
+    return ,@($list)
+}
+
 function Get-PantheonPoolReading($Readings, $Pool, $Now) {
     # Olympus publishes window names. Each pool can come from a different push.
     $best = $null
@@ -242,8 +300,21 @@ function Get-PantheonPoolReading($Readings, $Pool, $Now) {
         $week = $windows | Where-Object kind -eq 'weekly' | Select-Object -First 1
         $weekly = Get-PantheonPercent $week.usedPercent
         $reset = ConvertTo-PantheonTimestamp $week.resetsAt
-        if ($null -eq $weekly -or $week.resetPassed -or ($null -ne $reset -and $reset -le $Now)) { continue }
-        $best = @{ observed=$observed; weekly=$weekly; reset=$reset; reading=$reading; week=$week
+        $fable = $null
+        if ($Pool -eq 'main') {
+            $fableCand = $reading.windows | Where-Object { Test-PantheonFableWindow $_ } | Select-Object -First 1
+            if ($null -ne $fableCand) {
+                $fableUsed = Get-PantheonPercent $fableCand.usedPercent
+                $fableReset = ConvertTo-PantheonTimestamp $fableCand.resetsAt
+                if ($null -ne $fableUsed -and -not $fableCand.resetPassed -and ($null -eq $fableReset -or $fableReset -gt $Now)) {
+                    $fable = $fableCand
+                }
+            }
+        }
+        $weekOk = ($null -ne $weekly -and -not $week.resetPassed -and ($null -eq $reset -or $reset -gt $Now))
+        if (-not $weekOk -and $null -eq $fable) { continue }
+        $best = @{ observed=$observed; weekly=$(if ($weekOk) { $weekly }); reset=$(if ($weekOk) { $reset }); reading=$reading
+            week=$(if ($weekOk) { $week }); fable=$fable
             session=($windows | Where-Object kind -eq 'session' | Select-Object -First 1) }
     }
     return $best
@@ -276,39 +347,107 @@ function Get-PantheonRows($Seats, $Readings, $Previous, [long]$Now, [bool]$Unava
             if ($null -eq $cachedTime -or $cachedTime -gt $Now + 60 -or ($null -ne $old.reset -and $old.reset -le $Now)) { $cached = $null }
             $useLive = $best -and ($null -eq $cached -or $best.observed -ge $cachedTime)
             $observed = if ($useLive) { $best.observed } else { $cachedTime }
-            $weekly = if ($useLive) { $best.weekly } else { $cached }
             # Even without a reset timestamp, a weekly observation expires after a full week.
             $oldestWeekly = $Now - 604800
-            if ($null -ne $observed -and $observed -le $oldestWeekly) { $weekly = $null }
-            $reset = if ($useLive) { $best.reset } else { $old.reset }
-            if ($null -eq $reset -and $old.reset -gt $Now) { $reset = $old.reset }
-            $weeklyWhole = if ($null -eq $weekly) { $false }
-                elseif ($useLive) { Get-PantheonWholePercent $best.week $seat.tool $weekly }
-                elseif ($old -and $old.PSObject.Properties['weeklyWhole'] -and $old.weeklyWhole -is [bool]) { [bool]$old.weeklyWhole }
-                else { Get-PantheonWholePercent $null $seat.tool $weekly }
-            $stale = $Unavailable -or -not $useLive -or $Now - $observed -gt 1800
+            $stale = $Unavailable -or -not $useLive -or ($null -ne $observed -and $Now - $observed -gt 1800)
+
+            $weeklyAllObj = $null
+            $weeklyFableObj = $null
+            $activeLimit = 'all'
+            if ($seat.tool -eq 'claude' -and $pool -eq 'main') {
+                if ($useLive) {
+                    $weeklyAllObj = ConvertFrom-PantheonWeeklyWindow $best.week $seat.tool $Now $stale
+                    if ($null -ne $weeklyAllObj -and $null -eq $weeklyAllObj.reset -and $old -and $old.PSObject.Properties['weeklyAll'] -and $old.weeklyAll -and $old.weeklyAll.reset -gt $Now) {
+                        $weeklyAllObj.reset = $old.weeklyAll.reset
+                    }
+                    $weeklyFableObj = ConvertFrom-PantheonWeeklyWindow $best.fable $seat.tool $Now $stale
+                } elseif ($null -ne $observed -and $observed -gt $oldestWeekly) {
+                    if ($old -and $old.PSObject.Properties['weeklyAll'] -and $null -ne $old.weeklyAll) {
+                        $ca = Get-PantheonPercent $old.weeklyAll.used
+                        if ($null -ne $ca -and ($null -eq $old.weeklyAll.reset -or $old.weeklyAll.reset -gt $Now)) {
+                            $weeklyAllObj = [pscustomobject]@{ used=$ca; whole=[bool]$old.weeklyAll.whole; reset=$old.weeklyAll.reset
+                                pace2h=$null; pace2hPartial=$false; pace24h=$null; last6h=$null; last24h=$null
+                                last6hNote='No current reading, so the recent use is unknown.'; last24hNote='No current reading, so the recent use is unknown.' }
+                        }
+                    } elseif ($null -ne $cached) {
+                        $cw = if ($old -and $old.PSObject.Properties['weeklyWhole'] -and $old.weeklyWhole -is [bool]) { [bool]$old.weeklyWhole } else { Get-PantheonWholePercent $null $seat.tool $cached }
+                        $weeklyAllObj = [pscustomobject]@{ used=$cached; whole=$cw; reset=$old.reset
+                            pace2h=$null; pace2hPartial=$false; pace24h=$null; last6h=$null; last24h=$null
+                            last6hNote='No current reading, so the recent use is unknown.'; last24hNote='No current reading, so the recent use is unknown.' }
+                    }
+                    if ($old -and $old.PSObject.Properties['weeklyFable'] -and $null -ne $old.weeklyFable) {
+                        $cf = Get-PantheonPercent $old.weeklyFable.used
+                        if ($null -ne $cf -and ($null -eq $old.weeklyFable.reset -or $old.weeklyFable.reset -gt $Now)) {
+                            $weeklyFableObj = [pscustomobject]@{ used=$cf; whole=[bool]$old.weeklyFable.whole; reset=$old.weeklyFable.reset
+                                pace2h=$null; pace2hPartial=$false; pace24h=$null; last6h=$null; last24h=$null
+                                last6hNote='No current reading, so the recent use is unknown.'; last24hNote='No current reading, so the recent use is unknown.' }
+                        }
+                    }
+                }
+                $selectedWeekly = Select-PantheonClaudeWeekly $weeklyAllObj $weeklyFableObj
+                $activeLimit = $selectedWeekly.activeLimit
+                $activeWin = $selectedWeekly.active
+                $weekly = if ($null -ne $activeWin) { $activeWin.used } else { $null }
+                $reset = if ($null -ne $activeWin) { $activeWin.reset } else { $null }
+                $weeklyWhole = if ($null -ne $activeWin) { [bool]$activeWin.whole } else { $false }
+                $pace2h = if ($null -ne $activeWin) { $activeWin.pace2h } else { $null }
+                $pace24h = if ($null -ne $activeWin) { $activeWin.pace24h } else { $null }
+                $partial = if ($null -ne $activeWin) { [bool]$activeWin.pace2hPartial } else { $false }
+                $last6h = if ($null -ne $activeWin) { $activeWin.last6h } else { $null }
+                $last24h = if ($null -ne $activeWin) { $activeWin.last24h } else { $null }
+                $last6hNote = if ($null -ne $activeWin) { $activeWin.last6hNote } else { 'No current reading, so the recent use is unknown.' }
+                $last24hNote = if ($null -ne $activeWin) { $activeWin.last24hNote } else { 'No current reading, so the recent use is unknown.' }
+
+                $priorHistAll = if ($old -and $old.PSObject.Properties['historyAll']) { $old.historyAll } elseif ($old -and (-not $old.PSObject.Properties['activeLimit'] -or $old.activeLimit -ne 'fable')) { $old.history } else { @() }
+                $priorResetAll = if ($old -and $old.PSObject.Properties['weeklyAll'] -and $old.weeklyAll) { $old.weeklyAll.reset } elseif ($old) { $old.reset } else { $null }
+                $priorHistFable = if ($old -and $old.PSObject.Properties['historyFable']) { $old.historyFable } else { @() }
+                $priorResetFable = if ($old -and $old.PSObject.Properties['weeklyFable'] -and $old.weeklyFable) { $old.weeklyFable.reset } else { $null }
+                $historyAll = Update-PantheonHistory $priorHistAll $priorResetAll $(if ($weeklyAllObj) { $weeklyAllObj.used }) $(if ($weeklyAllObj) { $weeklyAllObj.reset }) $(if ($observed) { $observed } else { 0 }) $useLive $Now
+                $historyFable = Update-PantheonHistory $priorHistFable $priorResetFable $(if ($weeklyFableObj) { $weeklyFableObj.used }) $(if ($weeklyFableObj) { $weeklyFableObj.reset }) $(if ($observed) { $observed } else { 0 }) $useLive $Now
+                $history = if ($activeLimit -eq 'fable') { $historyFable } else { $historyAll }
+            } else {
+                $weekly = if ($useLive) { $best.weekly } else { $cached }
+                if ($null -ne $observed -and $observed -le $oldestWeekly) { $weekly = $null }
+                $reset = if ($useLive) { $best.reset } else { $old.reset }
+                if ($null -eq $reset -and $old.reset -gt $Now) { $reset = $old.reset }
+                $weeklyWhole = if ($null -eq $weekly) { $false }
+                    elseif ($useLive) { Get-PantheonWholePercent $best.week $seat.tool $weekly }
+                    elseif ($old -and $old.PSObject.Properties['weeklyWhole'] -and $old.weeklyWhole -is [bool]) { [bool]$old.weeklyWhole }
+                    else { Get-PantheonWholePercent $null $seat.tool $weekly }
+                $history = Update-PantheonHistory $(if ($old) { $old.history }) $(if ($old) { $old.reset }) $weekly $reset $(if ($observed) { $observed } else { 0 }) $useLive $Now
+                $historyAll = $history
+                $historyFable = @()
+                $pace2h = $null; $pace24h = $null; $partial = $false
+                $last6h = $null; $last24h = $null
+                $last6hNote = 'No current reading, so the recent use is unknown.'; $last24hNote = $last6hNote
+                if (-not $stale -and $null -ne $best.week) {
+                    $pace2h = Get-PantheonRate $best.week.pace2h
+                    $pace24h = Get-PantheonRate $best.week.pace24h
+                    $partial = $null -ne $pace2h -and $best.week.pace2hPartial -is [bool] -and $best.week.pace2hPartial
+                    $last6h = Get-PantheonRecentUse $best.week.usedLast6h
+                    $last24h = Get-PantheonRecentUse $best.week.usedLast24h
+                    $noValue = 'Olympus sent no value for this span.'
+                    $last6hNote = if ($null -ne $last6h) { '' } elseif ($best.week.usedLast6hNote -is [string] -and $best.week.usedLast6hNote) { $best.week.usedLast6hNote } else { $noValue }
+                    $last24hNote = if ($null -ne $last24h) { '' } elseif ($best.week.usedLast24hNote -is [string] -and $best.week.usedLast24hNote) { $best.week.usedLast24hNote } else { $noValue }
+                }
+            }
+
             $five = $null
             $fiveWhole = $false
             $sessionReset = $null
-            if (-not $stale) {
+            if (-not $stale -and $null -ne $best.session) {
                 $sessionReset = ConvertTo-PantheonTimestamp $best.session.resetsAt
                 if (-not $best.session.resetPassed -and ($null -eq $sessionReset -or $sessionReset -gt $Now)) {
                     $five = Get-PantheonPercent $best.session.usedPercent
                     $fiveWhole = Get-PantheonWholePercent $best.session $seat.tool $five
                 }
             }
-            $history = @(if ($old -and ($null -eq $reset -or $reset -gt $Now) -and
-                    ($null -eq $reset -or ($null -ne $old.reset -and [Math]::Abs($old.reset - $reset) -le 3600))) {
-                foreach ($point in $old.history) {
-                    if ($point.t -gt $oldestWeekly -and (-not $useLive -or $point.t -lt $observed) -and
-                            ($null -eq $reset -or $point.t -ge $reset - 604800)) { $point }
-                }
-            })
-            if ($useLive -and $null -ne $weekly) { $history += [pscustomobject]@{t=$observed; p=$weekly} }
             # The shared detail card accepts the same scoped-limit shape as the single-seat collectors.
+            # Exclude Fable from scoped on Claude seats: extended view renders Week · Fable explicitly.
             $scoped = @(if (-not $stale -and $pool -eq 'main') {
                 foreach ($limit in $best.reading.windows) {
                     if (-not $limit.name -or $limit.name -in 'Week','Session' -or $limit.resetPassed) { continue }
+                    if ($seat.tool -eq 'claude' -and (Test-PantheonFableWindow $limit)) { continue }
                     $used = Get-PantheonPercent $limit.usedPercent
                     $limitReset = ConvertTo-PantheonTimestamp $limit.resetsAt
                     if ($null -eq $used -or ($limitReset -and $limitReset -le $Now)) { continue }
@@ -317,32 +456,17 @@ function Get-PantheonRows($Seats, $Readings, $Previous, [long]$Now, [bool]$Unava
                         whole_percent=(Get-PantheonWholePercent $limit $seat.tool $used)}
                 }
             })
-            # How much of the weekly limit went in the last 6 and 24 hours: Olympus works it out from its history of
-            # readings, per pool. A row without a current reading has none, and neither has one Olympus could not
-            # measure (its note says why); unknown is never shown as 0.
-            $pace2h = $null; $pace24h = $null; $partial = $false
-            $last6h = $null; $last24h = $null
-            $last6hNote = 'No current reading, so the recent use is unknown.'; $last24hNote = $last6hNote
-            if (-not $stale) {
-                $pace2h = Get-PantheonRate $best.week.pace2h
-                $pace24h = Get-PantheonRate $best.week.pace24h
-                $partial = $null -ne $pace2h -and $best.week.pace2hPartial -is [bool] -and $best.week.pace2hPartial
-                $last6h = Get-PantheonRecentUse $best.week.usedLast6h
-                $last24h = Get-PantheonRecentUse $best.week.usedLast24h
-                $noValue = 'Olympus sent no value for this span.'
-                $last6hNote = if ($null -ne $last6h) { '' } elseif ($best.week.usedLast6hNote -is [string] -and $best.week.usedLast6hNote) { $best.week.usedLast6hNote } else { $noValue }
-                $last24hNote = if ($null -ne $last24h) { '' } elseif ($best.week.usedLast24hNote -is [string] -and $best.week.usedLast24hNote) { $best.week.usedLast24hNote } else { $noValue }
-            }
             $redeemableResets = if ($useLive) { ConvertFrom-PantheonRedeemableResets $best.reading $seat.tool }
                 elseif ($old -and $old.PSObject.Properties['redeemableResets'] -and $null -ne $old.redeemableResets) { $old.redeemableResets }
                 else { ConvertFrom-PantheonRedeemableResets $null $seat.tool }
-            [pscustomobject]@{id=$id; seatId=$seat.id; name=$name; machine=$seat.machine; weekly=$weekly;
+            [pscustomobject]@{id=$id; seatId=$seat.id; tool=$seat.tool; name=$name; machine=$seat.machine; weekly=$weekly;
                 weeklyWhole=[bool]$weeklyWhole; fiveHourWhole=[bool]$fiveWhole;
+                activeLimit=$activeLimit; weeklyAll=$weeklyAllObj; weeklyFable=$weeklyFableObj;
                 pace2h=$pace2h; pace2hPartial=$partial; pace24h=$pace24h;
                 last6h=$last6h; last24h=$last24h; last6hNote=$last6hNote; last24hNote=$last24hNote;
                 fiveHour=$five; reset=$reset; sessionReset=$sessionReset; lastRead=$observed;
                 redeemableResets=$redeemableResets;
-                stale=[bool]$stale; history=$history; scoped=$scoped}
+                stale=[bool]$stale; history=$history; historyAll=$historyAll; historyFable=$historyFable; scoped=$scoped}
         }
     }
     $rows | Sort-Object @{Expression={$_.stale}}, @{Expression={$_.weekly};Descending=$true}, name, id

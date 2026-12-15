@@ -53,21 +53,20 @@ straight to both ends (square row corners, so the rule does not bend or thin at 
 under the last rule with no second hairline and no empty band. A row holds a 10 DIP dot in the account’s hue, the
 account name and a muted sub-line: the machine, the pace word and "read 3m ago" ("saved reading from 2h 0m ago" when
 the reading is old). For Claude accounts, the normal overview and taskbar pill show whichever of the two weekly limits (all models vs Fable) is more used, marking Fable with a `Fable` tag beside the percentage when Fable leads (ties and unavailable Fable fall back to all models, and reset, pace and alerts follow the shown limit); the extended detail view always shows both `Week · all models` and `Week · Fable` (`Not available` when absent, never `0%`). Resets is the seat's weekly reset in the PC's local time, "Fri 09:51" (16 DIP semibold, neutral
-text, not a level colour; a muted dash when unknown or already passed), each pool of a shared seat with its own; it is
+text, with “Waiting” when unknown or already passed), each pool of a shared seat with its own; it is
 said once, so the sub-line no longer repeats it. Last 6 h and Last 24 h say how much of the seat's weekly limit was
 used in the last 6 and 24 hours, as whole numbers except in `[99, 100)` where 2 truncated decimals are shown ("99.37%"), as Olympus works them out from its
 history of readings, each pool of a shared seat with its own. They are amounts, not how full the limit is, so they are
-16 DIP bold in the neutral text colour, never a level colour; a 0% is muted like the other quiet zeros. A span
-Olympus cannot measure (no reading from that long ago yet) and a row without a current reading show a muted dash whose
-tooltip says why, never a 0.
+16 DIP bold in the neutral text colour, never a level colour; a 0% is muted like the other quiet zeros. A span Olympus cannot measure shows “No history”. An old reading shows “Stale”. The tooltip gives the reason.
 
 Runs out shows the Central time at the last 2 hours’ pace. A time on a different day includes its weekday.
 Before reset shows the days and hours between that time and the weekly reset. A positive lead uses the existing amber
-warning colour. Both cells use 16 DIP semibold, with a muted dash for an unknown. A short sample carries a tilde.
+warning colour. Both cells use 16 DIP semibold, with muted text for a missing value. A short sample carries a tilde.
 Hovering over either value or opening the seat shows the hourly pace and the forecast at the 24-hour pace.
 Reset is the last column: the number of redeemable on-demand weekly resets (`1` in 16 DIP bold green when available),
-a muted en-dash (`–`, 16 DIP semibold) when the account has none or the vendor has no such feature, or a muted `?`
+a muted en-dash (`–`) when the account has none left, “not offered” when the provider has no such feature, or a muted `?`
 when it cannot be read, with expiration and provenance source in the tooltip and seat detail view.
+Grok subscription details occupy a single wrapping line below the row. The line gives the plan, actual weekly duration, extra spend and cap. Seat details show the prepaid balance separately. A missing session says “not offered” only when the reading confirms it.
 In narrow details, the weekly chart and limits come before the score breakdown so the forecast stays beside its evidence.
 
 The shares and the score are bold; the weekly share (19 DIP) leads

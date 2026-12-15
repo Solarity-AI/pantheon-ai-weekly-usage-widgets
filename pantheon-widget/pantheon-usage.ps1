@@ -44,6 +44,25 @@ function Get-PantheonRate($Value) {
     return [double]$Value
 }
 
+# Only numeric, whole cents or seconds enter the saved snapshot. Keep a missing amount distinct from a real zero.
+function Get-PantheonInteger($Value, [long]$Minimum = 0) {
+    if ((Test-PantheonNumber $Value) -and $Value -ge $Minimum -and $Value -le 9007199254740991 -and $Value -eq [Math]::Floor([double]$Value)) {
+        return [long]$Value
+    }
+}
+
+function ConvertFrom-PantheonSubscription($Raw) {
+    if ($null -eq $Raw) { return $null }
+    return [pscustomobject]@{
+        plan = $(if ($Raw.plan -is [string] -and $Raw.plan.Trim()) { $Raw.plan.Trim() })
+        extraUsedCents = Get-PantheonInteger $Raw.extraUsedCents
+        extraCapCents = Get-PantheonInteger $Raw.extraCapCents
+        capSource = $(if ($Raw.capSource -in 'owner','provider') { [string]$Raw.capSource })
+        prepaidCents = Get-PantheonInteger $Raw.prepaidCents
+        sessionOffered = $(if ($Raw.sessionOffered -is [bool]) { $Raw.sessionOffered })
+    }
+}
+
 # Parse redeemable on-demand weekly resets from an Olympus reading (or tool-aware fallback when absent).
 function ConvertFrom-PantheonRedeemableResets($Reading, [string]$Tool) {
     if ($null -ne $Reading -and $Reading.PSObject.Properties['redeemableResets'] -and $null -ne $Reading.redeemableResets) {
@@ -275,13 +294,13 @@ function ConvertFrom-PantheonWeeklyWindow($Window, [string]$Tool, [long]$Now, [b
     }
 }
 
-function Update-PantheonHistory($PriorHistory, $PriorReset, $CurrentUsed, $CurrentReset, [long]$Observed, [bool]$UseLive, [long]$Now) {
-    $oldestWeekly = $Now - 604800
+function Update-PantheonHistory($PriorHistory, $PriorReset, $CurrentUsed, $CurrentReset, [long]$Observed, [bool]$UseLive, [long]$Now, [long]$WindowSeconds = 604800) {
+    $oldestWeekly = [long]$Now - $WindowSeconds
     $list = @(if ($null -ne $PriorHistory -and ($null -eq $CurrentReset -or $CurrentReset -gt $Now) -and
             ($null -eq $CurrentReset -or ($null -ne $PriorReset -and [Math]::Abs([long]$PriorReset - [long]$CurrentReset) -le 3600))) {
         foreach ($point in $PriorHistory) {
             if ($point.t -gt $oldestWeekly -and (-not $UseLive -or $point.t -lt $Observed) -and
-                    ($null -eq $CurrentReset -or $point.t -ge [long]$CurrentReset - 604800)) { $point }
+                    ($null -eq $CurrentReset -or $point.t -ge ([long]$CurrentReset - $WindowSeconds))) { $point }
         }
     })
     if ($UseLive -and $null -ne $CurrentUsed) { $list += [pscustomobject]@{ t = $Observed; p = $CurrentUsed } }
@@ -347,8 +366,11 @@ function Get-PantheonRows($Seats, $Readings, $Previous, [long]$Now, [bool]$Unava
             if ($null -eq $cachedTime -or $cachedTime -gt $Now + 60 -or ($null -ne $old.reset -and $old.reset -le $Now)) { $cached = $null }
             $useLive = $best -and ($null -eq $cached -or $best.observed -ge $cachedTime)
             $observed = if ($useLive) { $best.observed } else { $cachedTime }
-            # Even without a reset timestamp, a weekly observation expires after a full week.
-            $oldestWeekly = $Now - 604800
+            $weeklySeconds = if ($useLive) { Get-PantheonInteger $best.week.windowSeconds 1 } else { Get-PantheonInteger $old.weeklySeconds 1 }
+            $sessionSeconds = if ($useLive) { Get-PantheonInteger $best.session.windowSeconds 1 } else { Get-PantheonInteger $old.sessionSeconds 1 }
+            # Legacy snapshots omit the duration. A weekly observation still expires after a week.
+            $historySeconds = if ($weeklySeconds) { $weeklySeconds } else { 604800 }
+            $oldestWeekly = [long]$Now - [long]$historySeconds
             $stale = $Unavailable -or -not $useLive -or ($null -ne $observed -and $Now - $observed -gt 1800)
 
             $weeklyAllObj = $null
@@ -414,7 +436,7 @@ function Get-PantheonRows($Seats, $Readings, $Previous, [long]$Now, [bool]$Unava
                     elseif ($useLive) { Get-PantheonWholePercent $best.week $seat.tool $weekly }
                     elseif ($old -and $old.PSObject.Properties['weeklyWhole'] -and $old.weeklyWhole -is [bool]) { [bool]$old.weeklyWhole }
                     else { Get-PantheonWholePercent $null $seat.tool $weekly }
-                $history = Update-PantheonHistory $(if ($old) { $old.history }) $(if ($old) { $old.reset }) $weekly $reset $(if ($observed) { $observed } else { 0 }) $useLive $Now
+                $history = Update-PantheonHistory $(if ($old) { $old.history }) $(if ($old) { $old.reset }) $weekly $reset $(if ($observed) { $observed } else { 0 }) $useLive $Now $historySeconds
                 $historyAll = $history
                 $historyFable = @()
                 $pace2h = $null; $pace24h = $null; $partial = $false
@@ -459,7 +481,12 @@ function Get-PantheonRows($Seats, $Readings, $Previous, [long]$Now, [bool]$Unava
             $redeemableResets = if ($useLive) { ConvertFrom-PantheonRedeemableResets $best.reading $seat.tool }
                 elseif ($old -and $old.PSObject.Properties['redeemableResets'] -and $null -ne $old.redeemableResets) { $old.redeemableResets }
                 else { ConvertFrom-PantheonRedeemableResets $null $seat.tool }
-            [pscustomobject]@{id=$id; seatId=$seat.id; tool=$seat.tool; name=$name; machine=$seat.machine; weekly=$weekly;
+            $subscription = if ($seat.tool -eq 'grok') {
+                if ($useLive) { ConvertFrom-PantheonSubscription $best.reading.subscription }
+                else { ConvertFrom-PantheonSubscription $old.subscription }
+            }
+            [pscustomobject]@{id=$id; seatId=$seat.id; tool=$seat.tool; subscription=$subscription;
+                weeklySeconds=$weeklySeconds; sessionSeconds=$sessionSeconds; name=$name; machine=$seat.machine; weekly=$weekly;
                 weeklyWhole=[bool]$weeklyWhole; fiveHourWhole=[bool]$fiveWhole;
                 activeLimit=$activeLimit; weeklyAll=$weeklyAllObj; weeklyFable=$weeklyFableObj;
                 pace2h=$pace2h; pace2hPartial=$partial; pace24h=$pace24h;

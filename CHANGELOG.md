@@ -4,6 +4,10 @@ Each release is listed here, newest first. The version is `$script:Version` in `
 
 ## Unreleased
 
+## 1.28.1 (2026-12-14)
+
+**Fixed (Windows):** Grok now shows the plan, weekly window, extra spending and prepaid balance separately. The overview explains when a limit is not offered or a forecast needs more readings.
+
 ## 1.28.0 (2026-12-14)
 
 **Added (Windows, macOS):** Claude seats now track both weekly limits — all models and Fable (`limits[]` `weekly_scoped` in the macOS widget as well as Windows collectors). In the normal overview and taskbar pill, each Claude account shows whichever weekly limit is more used, tagging Fable clearly with a `Fable` badge when Fable leads (ties and unavailable Fable fall back to all models, and reset, pace and alerts follow the shown limit). In the extended detail view, Claude accounts always show both `Week · all models` and `Week · Fable` (or `Not available` when the provider does not report it, never `0%`).

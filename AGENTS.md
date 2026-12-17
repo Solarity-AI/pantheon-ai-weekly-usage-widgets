@@ -11,7 +11,9 @@ the shell call a 10-minute timeout or run it in the background.
 Pantheon: 1 Windows taskbar pill (PowerShell 5.1 + WPF) that shows the weekly usage of every Claude, Codex and
 Antigravity seat, read from Olympus. The repo holds only this widget: the older single-account Claude, Codex and
 Antigravity widgets were retired in favour of Pantheon. Their macOS (`macos/`) and GNOME (`linux/`) ports are
-retired too and leave the repo in a follow-up pull request; don't change them.
+retired too and leave the repo in a follow-up pull request; don't change them, with 1 exception the owner approved on
+2026-12-12 (#565): keep their hourly release check (`shared/widget-release-update.sh`, registered by `macos/install.sh`
+and `linux/install.sh`) working, and the pull request that removes them runs `--unregister` from their uninstallers before deleting them.
 
 ## Commands
 

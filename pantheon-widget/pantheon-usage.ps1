@@ -238,7 +238,7 @@ function Get-PantheonReadings([Security.SecureString]$Token) {
 function Get-PantheonSeatReadings($Seats, $Readings) {
     $bySeat = @{}
     foreach ($reading in $Readings) {
-        if (-not $reading.collector -or $reading.errorCode) { continue }
+        if (-not $reading.collector) { continue }
         $matches = @($Seats | Where-Object tool -eq $reading.tool)
         if ($matches.Count -gt 1) {
             $account = $reading.PSObject.Properties['account']
@@ -250,6 +250,37 @@ function Get-PantheonSeatReadings($Seats, $Readings) {
         if ($matches.Count -eq 1) { $bySeat[$matches[0].id] += @($reading) }
     }
     return $bySeat
+}
+
+function Get-PantheonStaleCause($Readings, $Best) {
+    $candidates = @()
+    if ($null -ne $Best -and $null -ne $Best.reading) { $candidates += $Best.reading }
+    foreach ($r in @($Readings)) { if ($null -ne $r) { $candidates += $r } }
+    foreach ($r in $candidates) {
+        if ($r.PSObject.Properties['staleCause'] -and $r.staleCause -is [string] -and $r.staleCause.Trim()) {
+            return $r.staleCause.Trim()
+        }
+    }
+    $fallback = $null
+    foreach ($r in $candidates) {
+        $code = if ($r.PSObject.Properties['errorCode'] -and $r.errorCode) { [string]$r.errorCode } else { '' }
+        if (-not $code) { continue }
+        if ($code -eq 'script_missing') {
+            if (-not $fallback) { $fallback = 'not installed here' }
+            continue
+        }
+        $where = if ($r.collector) { [string]$r.collector } else { 'collector' }
+        return $(switch ($code) {
+            { $_ -in 'http_401','http_403','auth_expired' } { "sign-in expired on $where" }
+            { $_ -in 'auth_missing','auth_unreadable','auth_malformed' } { "not signed in on $where" }
+            'http_429' { "rate-limited on $where" }
+            'network' { "no connection from $where" }
+            'timeout' { "service timed out on $where" }
+            { $_ -in 'run_failed','bad_output','internal' } { "reader failed on $where" }
+            default { "collector error ($code) on $where" }
+        })
+    }
+    return $fallback
 }
 
 function Test-PantheonFableWindow($Window) {
@@ -312,8 +343,10 @@ function Update-PantheonHistory($PriorHistory, $PriorReset, $CurrentUsed, $Curre
 
 function Get-PantheonPoolReading($Readings, $Pool, $Now) {
     # Olympus publishes window names. Each pool can come from a different push.
+    # Only error-free readings provide live values; errored pushes stay available for staleCause without hiding good readings.
     $best = $null
     foreach ($reading in $Readings) {
+        if ($reading.errorCode) { continue }
         $observed = ConvertTo-PantheonTimestamp $reading.observedAt
         if ($null -eq $observed -or $observed -gt $Now + 60 -or ($best -and $observed -le $best.observed)) { continue }
         $windows = if ($Pool -eq 'main') {
@@ -488,6 +521,13 @@ function Get-PantheonRows($Seats, $Readings, $Previous, [long]$Now, [bool]$Unava
                 if ($useLive) { ConvertFrom-PantheonSubscription $best.reading.subscription }
                 else { ConvertFrom-PantheonSubscription $old.subscription }
             }
+            $staleCause = $null
+            if ($stale) {
+                $staleCause = Get-PantheonStaleCause $bySeat[$seat.id] $best
+                if (-not $staleCause -and $Unavailable) {
+                    $staleCause = if ($old -and $old.PSObject.Properties['staleCause'] -and $old.staleCause) { [string]$old.staleCause } else { 'Olympus could not be reached' }
+                }
+            }
             [pscustomobject]@{id=$id; seatId=$seat.id; tool=$seat.tool; subscription=$subscription;
                 weeklySeconds=$weeklySeconds; sessionSeconds=$sessionSeconds; name=$name; machine=$seat.machine; weekly=$weekly;
                 weeklyWhole=[bool]$weeklyWhole; fiveHourWhole=[bool]$fiveWhole;
@@ -496,7 +536,7 @@ function Get-PantheonRows($Seats, $Readings, $Previous, [long]$Now, [bool]$Unava
                 last6h=$last6h; last24h=$last24h; last6hNote=$last6hNote; last24hNote=$last24hNote;
                 fiveHour=$five; reset=$reset; sessionReset=$sessionReset; lastRead=$observed;
                 redeemableResets=$redeemableResets;
-                stale=[bool]$stale; history=$history; historyAll=$historyAll; historyFable=$historyFable; scoped=$scoped}
+                stale=[bool]$stale; staleCause=$staleCause; history=$history; historyAll=$historyAll; historyFable=$historyFable; scoped=$scoped}
         }
     }
     $rows | Sort-Object @{Expression={$_.stale}}, @{Expression={$_.weekly};Descending=$true}, name, id

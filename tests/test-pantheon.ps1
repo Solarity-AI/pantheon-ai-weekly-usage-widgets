@@ -542,6 +542,23 @@ $rateLabels = @(foreach ($rate in 0, 0.25, 2.6, 98.99, 99, 99.876, 100) {
 })
 Check 'Grok hourly rates retain positive sub-percent usage and reserve 2 decimals for the 99 percent band' (
     ($rateLabels -join '|') -eq '0%/h|<1%/h|3%/h|98%/h|99.00%/h|99.87%/h|100%/h') ($rateLabels -join '|')
+# Checked stale cause from Olympus is kept on stale rows and ignored on fresh rows; failed push never hides a good reading.
+$goodBeta = Reading 'station-a' 'codex' 60 @((Window 'Week' 'weekly' 18)) $null
+$badBeta = Reading 'station-b' 'codex' 10 @((Window 'Week' 'weekly' 99)) 'http_401'
+$badBeta | Add-Member -NotePropertyName staleCause -NotePropertyValue 'sign-in expired on station-b'
+$mixedBeta = @(Get-PantheonRows $seats @($goodBeta, $badBeta) @() $now $false) | Where-Object id -eq 'beta'
+Check 'a newer failed push from another collector never hides a good reading or marks it stale' (
+    -not $mixedBeta.stale -and $mixedBeta.weekly -eq 18 -and $null -eq $mixedBeta.staleCause) "$($mixedBeta.stale)/$($mixedBeta.weekly)/$($mixedBeta.staleCause)"
+$staleAlpha = Reading 'station-a' 'claude' 7200 @((Window 'Week' 'weekly' 45)) $null
+$staleAlpha | Add-Member -NotePropertyName staleCause -NotePropertyValue 'Test station is off since 12:09'
+$staleAlphaRow = @(Get-PantheonRows $seats @($staleAlpha) @() $now $false) | Where-Object id -eq 'alpha'
+Check 'a stale reading carries the checked staleCause from Olympus' (
+    $staleAlphaRow.stale -and $staleAlphaRow.staleCause -eq 'Test station is off since 12:09') "$($staleAlphaRow.staleCause)"
+$erroredBeta = Reading 'station-a' 'codex' 7200 @((Window 'Week' 'weekly' 98)) 'http_401'
+$erroredBeta | Add-Member -NotePropertyName staleCause -NotePropertyValue 'sign-in expired on Test station'
+$erroredBetaRow = @(Get-PantheonRows $seats @($erroredBeta) $rows $now $false) | Where-Object id -eq 'beta'
+Check 'an errored reading surfaces staleCause while preserving prior cached values' (
+    $erroredBetaRow.stale -and $erroredBetaRow.weekly -eq 76 -and $erroredBetaRow.staleCause -eq 'sign-in expired on Test station') "$($erroredBetaRow.weekly)/$($erroredBetaRow.staleCause)"
 $failed = @($checks | Where-Object { -not $_.OK })
 foreach ($check in $failed) { Write-Host "FAIL $($check.Name): $($check.Detail)" }
 Write-Host ("PASS={0} FAIL={1}" -f ($checks.Count-$failed.Count), $failed.Count)

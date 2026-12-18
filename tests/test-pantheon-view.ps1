@@ -532,4 +532,16 @@ Update-PantheonView $polarisData $theme @{} $clock
 $polarisTitles = @($script:UI.Rows.Children | ForEach-Object { $_.Children[0].Children[1].Text })
 Check 'non-Claude seat detail keeps Weekly limit without Week · Fable' (
     $polarisTitles[0] -eq 'Weekly limit' -and ($polarisTitles -notcontains 'Week · Fable')) ($polarisTitles -join ',')
+# Extended detail view shows the checked staleCause in plain words when a seat is stale, never a bare Stale label.
+$staleData = New-PantheonRenderData 'sample' $clock
+$staleSeat = $staleData.seats | Where-Object id -eq 'row-6'
+$staleSeat.stale = $true
+$staleSeat.lastRead = ConvertTo-Unix $clock.AddHours(-2)
+$staleSeat | Add-Member -NotePropertyName staleCause -NotePropertyValue 'sign-in expired on Workstation A' -Force
+$script:PantheonSelected = 'row-6'
+$script:UI.Rows.Children.Clear(); $script:UI.HeroLines.Children.Clear(); $script:UI.PaceLines.Children.Clear()
+Update-PantheonView $staleData $theme @{} $clock
+$staleCauseNode = [Windows.LogicalTreeHelper]::FindLogicalNode($script:UI.HeroLines, 'StaleCause')
+Check 'stale seat extended detail displays the checked staleCause in plain words' (
+    $null -ne $staleCauseNode -and $staleCauseNode.Text -eq 'sign-in expired on Workstation A') "$($staleCauseNode.Text)"
 . (Join-Path $PSScriptRoot 'test-pantheon-pill.ps1')

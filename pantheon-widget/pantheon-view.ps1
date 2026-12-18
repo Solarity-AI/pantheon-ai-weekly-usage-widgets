@@ -91,7 +91,9 @@ function Get-PantheonForecast {
     $comparison = Get-PantheonRunout $used $daily $Seat.reset $Seat.lastRead $NowUnix $false
     $wholeNote = if ($current -and $Seat.weeklyWhole -and (Test-QuotaPercentDecimal $used)) { ([string][char]0x2248) + ' ' + $script:PantheonWholeTip }
     $missing = if (-not $Fresh -and $Seat.lastRead) { 'Stale' } elseif (-not $current -or $null -eq $Seat.reset) { 'Waiting' } else { 'No history' }
+    $staleCause = if (-not $Fresh -and $Seat.PSObject.Properties['staleCause'] -and $Seat.staleCause) { [string]$Seat.staleCause } else { '' }
     $forecast.detail = @(
+        if ($staleCause) { "Cause · $staleCause" }
         Format-PantheonForecastLine '2 h' $short $forecast $partial $missing $Seat.tool
         Format-PantheonForecastLine '24 h' $daily $comparison $false $missing $Seat.tool
         if ($partial) { '~ Less than 2 h of readings' }
@@ -735,14 +737,18 @@ function Add-PantheonRow {
     }
     $score = Set-PantheonNumber (New-PantheonScore $Seat.score $T 16) 'Score'
     $redeemableReset = Set-PantheonNumber (New-PantheonRedeemableReset $Seat.redeemableResets $T 16) 'RedeemableReset'
+    $staleCause = if (-not $Fresh -and $Seat.PSObject.Properties['staleCause'] -and $Seat.staleCause) { [string]$Seat.staleCause } else { '' }
     $read = 'read ' + (Format-PantheonAge $Seat.lastRead $Now)
-    if ($null -eq $Seat.lastRead) { $read = 'no reading yet' }
-    elseif (-not $Fresh -and $null -ne $Seat.weekly) { $read = 'saved reading from ' + (Format-PantheonAge $Seat.lastRead $Now) }
+    if ($null -eq $Seat.lastRead) { $read = if ($staleCause) { "no reading yet · $staleCause" } else { 'no reading yet' } }
+    elseif (-not $Fresh -and $null -ne $Seat.weekly) {
+        $read = 'saved reading from ' + (Format-PantheonAge $Seat.lastRead $Now)
+        if ($staleCause) { $read += " · $staleCause" }
+    }
     $summary = if ($Fresh) { Get-PantheonPace $Seat $Now }
     $reset = Set-PantheonNumber (New-PantheonReset $Seat $T (ConvertTo-Unix $Now)) 'Reset'
     # Recent use belongs to a current reading of a running week. Stale rows explain the gap.
     $current = $Fresh -and $null -ne $Seat.weekly
-    $staleNote = 'No current reading, so the recent use is unknown.'
+    $staleNote = if ($staleCause) { "Stale: $staleCause." } else { 'No current reading, so the recent use is unknown.' }
     $historyMissing = if ($current) { 'No history' } elseif ($Seat.lastRead) { 'Stale' } else { 'Waiting' }
     $last6 = Set-PantheonNumber (New-PantheonRecentUse $(if ($current) { $Seat.last6h }) $(if ($current) { $Seat.last6hNote } else { $staleNote }) '6 hours' $T 16 $weeklyWhole $historyMissing) 'Last6h'
     $last24 = Set-PantheonNumber (New-PantheonRecentUse $(if ($current) { $Seat.last24h }) $(if ($current) { $Seat.last24hNote } else { $staleNote }) '24 hours' $T 16 $weeklyWhole $historyMissing) 'Last24h'
@@ -966,6 +972,15 @@ function Show-PantheonDetail {
     [void]$ui.HeroLines.Children.Add((New-TextBlock $Seat.machine 17 $T.fgB 'SemiBold'))
     $stamp = if ($null -ne $Seat.lastRead) { 'Last read ' + (Format-PantheonAge $Seat.lastRead $Now) + ' · ' + (Format-PantheonTime $Seat.lastRead 'ddd HH:mm') } else { 'No reading yet' }
     [void]$ui.HeroLines.Children.Add((New-TextBlock $stamp 15 $T.dimB))
+    if (-not $Fresh) {
+        $causeText = if ($Seat.PSObject.Properties['staleCause'] -and $Seat.staleCause) { [string]$Seat.staleCause } else { 'No current reading from collector' }
+        $staleBlock = New-TextBlock $causeText 14.7 (Get-PantheonFrame $T.name).amber 'SemiBold'
+        $staleBlock.Name = 'StaleCause'
+        $staleBlock.TextWrapping = 'Wrap'
+        $staleBlock.MaxWidth = [Math]::Min(540, $script:ChartW)
+        $staleBlock.Margin = '0,4,0,2'
+        [void]$ui.HeroLines.Children.Add($staleBlock)
+    }
     $subscriptionLine = New-PantheonSubscriptionLine $Seat $T $narrow $true
     if ($subscriptionLine) {
         $subscriptionLine.Margin = '0,6,0,2'

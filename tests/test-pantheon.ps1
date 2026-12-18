@@ -554,11 +554,12 @@ $staleAlpha | Add-Member -NotePropertyName staleCause -NotePropertyValue 'Test s
 $staleAlphaRow = @(Get-PantheonRows $seats @($staleAlpha) @() $now $false) | Where-Object id -eq 'alpha'
 Check 'a stale reading carries the checked staleCause from Olympus' (
     $staleAlphaRow.stale -and $staleAlphaRow.staleCause -eq 'Test station is off since 12:09') "$($staleAlphaRow.staleCause)"
+$priorBeta = @(Get-PantheonRows $seats @($goodBeta) @() $now $false)
 $erroredBeta = Reading 'station-a' 'codex' 7200 @((Window 'Week' 'weekly' 98)) 'http_401'
 $erroredBeta | Add-Member -NotePropertyName staleCause -NotePropertyValue 'sign-in expired on Test station'
-$erroredBetaRow = @(Get-PantheonRows $seats @($erroredBeta) $rows $now $false) | Where-Object id -eq 'beta'
+$erroredBetaRow = @(Get-PantheonRows $seats @($erroredBeta) $priorBeta $now $false) | Where-Object id -eq 'beta'
 Check 'an errored reading surfaces staleCause while preserving prior cached values' (
-    $erroredBetaRow.stale -and $erroredBetaRow.weekly -eq 76 -and $erroredBetaRow.staleCause -eq 'sign-in expired on Test station') "$($erroredBetaRow.weekly)/$($erroredBetaRow.staleCause)"
+    $erroredBetaRow.stale -and $erroredBetaRow.weekly -eq 18 -and $erroredBetaRow.staleCause -eq 'sign-in expired on Test station') "$($erroredBetaRow.weekly)/$($erroredBetaRow.staleCause)"
 $failed = @($checks | Where-Object { -not $_.OK })
 foreach ($check in $failed) { Write-Host "FAIL $($check.Name): $($check.Detail)" }
 Write-Host ("PASS={0} FAIL={1}" -f ($checks.Count-$failed.Count), $failed.Count)

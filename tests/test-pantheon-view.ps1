@@ -566,6 +566,7 @@ $kronosRowText = { param($Data)
         Where-Object { [Windows.LogicalTreeHelper]::FindLogicalNode($_.Content, 'Account').Text -eq 'Kronos' })
     if ($row.Count -ne 1) { return $null }
     $detail = [Windows.LogicalTreeHelper]::FindLogicalNode($row[0].Content, 'Detail')
+    $script:kronosRowTip = [string]$detail.ToolTip
     return ((@($detail.Inlines) | ForEach-Object { $_.Text }) -join '').Replace([string][char]0x00A0, ' ')
 }
 $since = Format-PantheonTime ($nowUnix - 26 * 3600) 'ddd HH:mm'
@@ -573,7 +574,8 @@ $resetAt = $nowUnix - 25 * 3600
 $olympusCause = 'no fresh reading from Chariot since Dec 19 18:27; no fresh reading from Ancile since Dec 19 18:16'
 $endedText = & $kronosRowText (& $kronosStale 100.0 $resetAt $olympusCause)
 Check 'a stale Kronos row whose week reset since stays in the overview with the reset and the cause' (
-    $endedText -eq ('week reset ' + (Format-PantheonTime $resetAt 'ddd HH:mm') + ' · ' + $olympusCause)) "$endedText"
+    $endedText -eq "no fresh reading since $since · week reset $(Format-PantheonTime $resetAt 'ddd HH:mm')" -and
+    $script:kronosRowTip -eq "no fresh reading since $since · week reset $(Format-PantheonTime $resetAt 'ddd HH:mm') · $olympusCause") "$endedText / $script:kronosRowTip"
 $oldShareText = & $kronosRowText (& $kronosStale 34.0 ($nowUnix + 86400) 'reader failed on Ares')
 Check 'a stale Grok-shaped reading with an old share says no fresh reading since its time and why' (
     $oldShareText -eq "no fresh reading since $since · reader failed on Ares") "$oldShareText"
@@ -588,6 +590,6 @@ $kronosLimit = @($script:UI.Rows.Children | Where-Object Name -eq 'UnavailableLi
 $kronosLimitTexts = if ($kronosLimit.Count) { @([Windows.LogicalTreeHelper]::GetChildren($kronosLimit[0]) | ForEach-Object { @($_.Children | ForEach-Object { if ($_ -is [Windows.Controls.TextBlock]) { $_.Text } }) }) } else { @() }
 Check 'the Kronos detail without a current week lists its weekly limit with since when and why' (
     $kronosLimit.Count -eq 1 -and $kronosLimitTexts -contains 'Weekly limit' -and
-    ($kronosLimitTexts -join '|') -like "*$olympusCause*" -and $script:UI.LimitsHeader.Visibility -eq 'Visible') ($kronosLimitTexts -join '|')
+    ($kronosLimitTexts -join '|') -like "*no fresh reading since $since · week reset*$olympusCause*" -and $script:UI.LimitsHeader.Visibility -eq 'Visible') ($kronosLimitTexts -join '|')
 $script:PantheonSelected = $null
 . (Join-Path $PSScriptRoot 'test-pantheon-pill.ps1')

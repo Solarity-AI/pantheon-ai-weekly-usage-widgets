@@ -163,7 +163,8 @@ foreach ($width in 360, 1536, 2560) {
             $savedDetail = ((@((& $cell $savedRow 'Detail').Inlines) | ForEach-Object { $_.Text }) -join '').Replace([string][char]0x00A0, ' ')
             Check "saved weekly percentage keeps its age and omits pace at $width px" (
                 (& $textOf (& $cell $savedRow 'Weekly')) -eq '99.72%' -and (& $cell $savedRow 'Weekly').Foreground -eq $frame.orange -and
-                $savedDetail -eq 'Studio · saved reading from 2h 0m ago' -and $savedDetail -notmatch 'pace|fast|close') $savedDetail
+                $savedDetail -eq ('Studio · no fresh reading since ' + (Format-PantheonTime $saved.lastRead 'ddd HH:mm')) -and
+                $savedDetail -notmatch 'pace|fast|close') $savedDetail
             $freshDetail = & $cell $zeroRow 'Detail'
             $freshText = ((@($freshDetail.Inlines) | ForEach-Object { $_.Text }) -join '').Replace([string][char]0x00A0, ' ')
             $paceRun = @($freshDetail.Inlines | Where-Object { $_.Text -eq 'On pace' })
@@ -544,4 +545,49 @@ Update-PantheonView $staleData $theme @{} $clock
 $staleCauseNode = [Windows.LogicalTreeHelper]::FindLogicalNode($script:UI.HeroLines, 'StaleCause')
 Check 'stale seat extended detail displays the checked staleCause in plain words' (
     $null -ne $staleCauseNode -and $staleCauseNode.Text -eq 'sign-in expired on Workstation A') "$($staleCauseNode.Text)"
+
+# Kronos on 2026-12-20: its last Grok reading came before its week reset and no host sent a newer one. The row stays in
+# the overview and says since when and why; the seat detail still lists its weekly limit with the same words.
+$nowUnix = ConvertTo-Unix $clock
+Set-CardLayout (Get-CardLayout 1536 960 1536 872)
+$kronosStale ={ param($Weekly, $Reset, [string]$Cause)
+    $d = New-PantheonRenderData 'sample' $clock
+    $k = $d.seats | Where-Object name -eq 'Kronos'
+    $k.weekly = $Weekly; $k.reset = $Reset; $k.stale = $true; $k.lastRead = $nowUnix - 26 * 3600
+    $k.last6h = $null; $k.last24h = $null; $k.pace2h = $null; $k.pace24h = $null
+    $k | Add-Member -NotePropertyName staleCause -NotePropertyValue $Cause -Force
+    return $d
+}
+$kronosRowText = { param($Data)
+    $script:PantheonSelected = $null
+    $script:UI.Rows.Children.Clear(); $script:UI.HeroLines.Children.Clear(); $script:UI.PaceLines.Children.Clear()
+    Update-PantheonView $Data $theme @{} $clock
+    $row = @($script:UI.PantheonScroll.Content.Children | Where-Object { $_ -is [Windows.Controls.Button] } |
+        Where-Object { [Windows.LogicalTreeHelper]::FindLogicalNode($_.Content, 'Account').Text -eq 'Kronos' })
+    if ($row.Count -ne 1) { return $null }
+    $detail = [Windows.LogicalTreeHelper]::FindLogicalNode($row[0].Content, 'Detail')
+    return ((@($detail.Inlines) | ForEach-Object { $_.Text }) -join '').Replace([string][char]0x00A0, ' ')
+}
+$since = Format-PantheonTime ($nowUnix - 26 * 3600) 'ddd HH:mm'
+$resetAt = $nowUnix - 25 * 3600
+$olympusCause = 'no fresh reading from Chariot since Dec 19 18:27; no fresh reading from Ancile since Dec 19 18:16'
+$endedText = & $kronosRowText (& $kronosStale 100.0 $resetAt $olympusCause)
+Check 'a stale Kronos row whose week reset since stays in the overview with the reset and the cause' (
+    $endedText -eq ('week reset ' + (Format-PantheonTime $resetAt 'ddd HH:mm') + ' · ' + $olympusCause)) "$endedText"
+$oldShareText = & $kronosRowText (& $kronosStale 34.0 ($nowUnix + 86400) 'reader failed on Ares')
+Check 'a stale Grok-shaped reading with an old share says no fresh reading since its time and why' (
+    $oldShareText -eq "no fresh reading since $since · reader failed on Ares") "$oldShareText"
+$unreadText = & $kronosRowText (& $kronosStale $null $null 'service timed out on Helios')
+Check 'an unreadable Kronos reading with no share keeps its row with its cause' (
+    $unreadText -eq "no fresh reading since $since · service timed out on Helios") "$unreadText"
+$kronosDetailData = & $kronosStale 100.0 $resetAt $olympusCause
+$script:PantheonSelected = ($kronosDetailData.seats | Where-Object name -eq 'Kronos').id
+$script:UI.Rows.Children.Clear(); $script:UI.HeroLines.Children.Clear(); $script:UI.PaceLines.Children.Clear()
+Update-PantheonView $kronosDetailData $theme @{} $clock
+$kronosLimit = @($script:UI.Rows.Children | Where-Object Name -eq 'UnavailableLimitRow')
+$kronosLimitTexts = if ($kronosLimit.Count) { @([Windows.LogicalTreeHelper]::GetChildren($kronosLimit[0]) | ForEach-Object { @($_.Children | ForEach-Object { if ($_ -is [Windows.Controls.TextBlock]) { $_.Text } }) }) } else { @() }
+Check 'the Kronos detail without a current week lists its weekly limit with since when and why' (
+    $kronosLimit.Count -eq 1 -and $kronosLimitTexts -contains 'Weekly limit' -and
+    ($kronosLimitTexts -join '|') -like "*$olympusCause*" -and $script:UI.LimitsHeader.Visibility -eq 'Visible') ($kronosLimitTexts -join '|')
+$script:PantheonSelected = $null
 . (Join-Path $PSScriptRoot 'test-pantheon-pill.ps1')

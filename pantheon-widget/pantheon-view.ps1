@@ -708,6 +708,25 @@ function Add-PantheonCell {
     [void]$Grid.Children.Add($Control)
 }
 
+# A row without a fresh reading keeps its place and says since when and why, for every account and reading shape
+# (an old share, a week that reset since, or a reading the collector could not take): "no fresh reading since Sat 18:27
+# · week reset Sat 18:34 · <cause>", the cause left out only when none was reported. A cause that already names the
+# time ("no fresh reading from Chariot since …") stands alone after the reset part. A week that just reset under a
+# reading that is not stale yet keeps "read 4m ago".
+function Get-PantheonStaleText {
+    param($Seat, $Now)
+    $cause = if ($Seat.PSObject.Properties['staleCause'] -and $Seat.staleCause) { ([string]$Seat.staleCause).Trim() } else { '' }
+    if ($null -eq $Seat.lastRead) { return $(if ($cause) { "no reading yet · $cause" } else { 'no reading yet' }) }
+    $since = 'no fresh reading since ' + (Format-PantheonTime $Seat.lastRead 'ddd HH:mm')
+    $parts = @()
+    if ($cause -notlike 'no fresh reading*') { $parts += $since }
+    if ($null -ne $Seat.reset -and $Seat.reset -le (ConvertTo-Unix $Now)) {
+        $parts += 'week reset ' + (Format-PantheonTime $Seat.reset 'ddd HH:mm')
+    }
+    if ($cause) { $parts += $cause }
+    return ($parts -join ' · ')
+}
+
 function Add-PantheonRow {
     param($HostPanel, $Seat, $T, [bool]$Fresh, [bool]$Narrow, $Now, [double]$RowHeight, $Hue)
     $account = New-TextBlock $Seat.name 16 $T.fgB 'Bold'
@@ -740,10 +759,7 @@ function Add-PantheonRow {
     $staleCause = if (-not $Fresh -and $Seat.PSObject.Properties['staleCause'] -and $Seat.staleCause) { [string]$Seat.staleCause } else { '' }
     $read = 'read ' + (Format-PantheonAge $Seat.lastRead $Now)
     if ($null -eq $Seat.lastRead) { $read = if ($staleCause) { "no reading yet · $staleCause" } else { 'no reading yet' } }
-    elseif (-not $Fresh -and $null -ne $Seat.weekly) {
-        $read = 'saved reading from ' + (Format-PantheonAge $Seat.lastRead $Now)
-        if ($staleCause) { $read += " · $staleCause" }
-    }
+    elseif (-not $Fresh -and ($null -ne $Seat.weekly -or $Seat.stale)) { $read = Get-PantheonStaleText $Seat $Now }
     $summary = if ($Fresh) { Get-PantheonPace $Seat $Now }
     $reset = Set-PantheonNumber (New-PantheonReset $Seat $T (ConvertTo-Unix $Now)) 'Reset'
     # Recent use belongs to a current reading of a running week. Stale rows explain the gap.
@@ -1035,7 +1051,14 @@ function Show-PantheonDetail {
         Add-PantheonScoreDetail $scoreHost $Seat.score $T
     }
     $isClaude = ([string]$Seat.tool -eq 'claude')
-    if ($null -eq $Seat.weekly -and -not $isClaude) { return }
+    if ($null -eq $Seat.weekly -and -not $isClaude) {
+        # No current share (Grok, Codex or Antigravity): the limits list still names the weekly limit and why it is empty.
+        $why = if ($null -ne $Seat.lastRead -or ($Seat.PSObject.Properties['staleCause'] -and $Seat.staleCause)) { Get-PantheonStaleText $Seat $Now } else { 'No reading yet' }
+        Add-PantheonUnavailableLimitRow 'Weekly limit' $why $T
+        $ui.LimitsHeader.Visibility = 'Visible'
+        $ui.LimitsNote.Text = ''
+        return
+    }
     $weekSeconds = if ($Seat.weeklySeconds) { $Seat.weeklySeconds } elseif ($Seat.tool -ne 'grok') { 604800 }
     $sessionSeconds = if ($Seat.sessionSeconds) { $Seat.sessionSeconds } elseif ($Seat.tool -ne 'grok') { 18000 }
     $weekly = New-PantheonWindow $Seat.weekly $Seat.reset $weekSeconds ([bool]$Seat.weeklyWhole)

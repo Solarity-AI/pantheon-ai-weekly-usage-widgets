@@ -258,9 +258,19 @@ function Get-PantheonStaleCause($Readings, $Best) {
     foreach ($r in @($Readings)) { if ($null -ne $r) { $candidates += $r } }
     foreach ($r in $candidates) {
         if ($r.PSObject.Properties['staleCause'] -and $r.staleCause -is [string] -and $r.staleCause.Trim()) {
-            return $r.staleCause.Trim()
+            # Olympus's own cause says since when; a reading the collector reported as unreadable adds why.
+            $said = $r.staleCause.Trim()
+            $why = Get-PantheonErrorCause @($candidates | Where-Object { -not ($_.PSObject.Properties['staleCause'] -and $_.staleCause) })
+            if ($why -and $why -ne 'not installed here' -and $said -notlike "*$why*") { return "$said · $why" }
+            return $said
         }
     }
+    return (Get-PantheonErrorCause $candidates)
+}
+
+# The cause the 1st unreadable reading names by its error code ($null when none carries a code).
+function Get-PantheonErrorCause($Candidates) {
+    $candidates = @($Candidates | Where-Object { $null -ne $_ })
     $fallback = $null
     foreach ($r in $candidates) {
         $code = if ($r.PSObject.Properties['errorCode'] -and $r.errorCode) { [string]$r.errorCode } else { '' }

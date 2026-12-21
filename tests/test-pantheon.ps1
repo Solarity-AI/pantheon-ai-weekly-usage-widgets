@@ -560,6 +560,17 @@ $erroredBeta | Add-Member -NotePropertyName staleCause -NotePropertyValue 'sign-
 $erroredBetaRow = @(Get-PantheonRows $seats @($erroredBeta) $priorBeta $now $false) | Where-Object id -eq 'beta'
 Check 'an errored reading surfaces staleCause while preserving prior cached values' (
     $erroredBetaRow.stale -and $erroredBetaRow.weekly -eq 18 -and $erroredBetaRow.staleCause -eq 'sign-in expired on Test station') "$($erroredBetaRow.weekly)/$($erroredBetaRow.staleCause)"
+# Kronos, 2026-12-20: Olympus says since when; a host that now sends its failed Grok read as unreadable says why.
+$oldGrok = Reading 'station-current' 'grok' 93600 @((Window 'Week' 'weekly' 100)) $null
+$oldGrok | Add-Member -NotePropertyName staleCause -NotePropertyValue 'no fresh reading from Chariot since Dec 19 18:27'
+$unreadGrok = Reading 'east' 'grok' 300 @() 'run_failed'
+$unreadRow = @(Get-PantheonRows $grokSeat @($oldGrok, $unreadGrok) @() $now $false)
+Check 'an unreadable Grok push keeps the Kronos row stale with Olympus''s cause and the reader''s error' (
+    $unreadRow.Count -eq 1 -and $unreadRow[0].name -eq 'Kronos' -and $unreadRow[0].stale -and
+    $unreadRow[0].staleCause -eq 'no fresh reading from Chariot since Dec 19 18:27 · reader failed on east') "$($unreadRow[0].staleCause)"
+$onlyUnread = @(Get-PantheonRows $grokSeat @($unreadGrok) @() $now $false)
+Check 'a Kronos seat with only an unreadable push stays listed with the reader''s error' (
+    $onlyUnread.Count -eq 1 -and $onlyUnread[0].stale -and $onlyUnread[0].staleCause -eq 'reader failed on east') "$($onlyUnread[0].staleCause)"
 $failed = @($checks | Where-Object { -not $_.OK })
 foreach ($check in $failed) { Write-Host "FAIL $($check.Name): $($check.Detail)" }
 Write-Host ("PASS={0} FAIL={1}" -f ($checks.Count-$failed.Count), $failed.Count)

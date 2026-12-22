@@ -62,7 +62,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           $tag = 'v${{ steps.v.outputs.version }}'
-          gh release create $tag dist\ai-usage-taskbar-widgets.zip dist\SHA256SUMS.txt --title "$tag" --notes-file dist\release-notes.md --target $env:GITHUB_SHA --latest
+          # Title: tag, middle dot, Dallas date (Release step of the my-ship skill). 0xB7 is the dot: PowerShell 5.1 misreads it here.
+          $day = [TimeZoneInfo]::ConvertTimeBySystemTimeZoneId([DateTime]::UtcNow, 'Central Standard Time').ToString('yyyy-MM-dd')
+          $title = "$tag $([char]0xB7) $day"
+          gh release create $tag dist\ai-usage-taskbar-widgets.zip dist\SHA256SUMS.txt --title $title --notes-file dist\release-notes.md --target $env:GITHUB_SHA --latest
           if ($LASTEXITCODE -ne 0) {
             # Another run published this tag in the meantime: nothing left to do, not a failure (#514).
             $ErrorActionPreference = 'Continue'

@@ -62,6 +62,8 @@ $group = [regex]::Match($releaseYml, '(?m)^concurrency:\s*\r?\n\s+group:\s*(.+?)
 if (-not $group -or $group -match 'github\.(ref|ref_name|sha|run_id)') { Write-Host "FAIL release.yml concurrency group '$group' is per ref: a main run and its tag run race (#514)"; $fail++ }
 elseif ($releaseYml -notmatch '(?s)gh release create .*?gh release view \$tag') { Write-Host 'FAIL release.yml publish step fails when the other run already published the tag (#514)'; $fail++ }
 else { Write-Host "Release runs OK (1 shared group '$group', existing release accepted)" }
+# Every release is titled with its tag and the Dallas date, never the tag alone.
+if ($releaseYml -notmatch '\$title = "\$tag \$\(\[char\]0xB7\) \$day"[\s\S]*--title \$title ') { Write-Host 'FAIL release.yml does not title the release with the tag and the date'; $fail++ } else { Write-Host 'Release title OK (tag and date)' }
 # The README inside the zip has no docs\ or macos\ folder beside it: every link must be absolute (QA-09).
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 $z = [IO.Compression.ZipFile]::OpenRead((Join-Path $root 'dist\ai-usage-taskbar-widgets.zip'))

@@ -2,12 +2,14 @@
 
 # Pantheon: AI Weekly Usage Widget
 
+**Live demo:** https://solarity-ai.github.io/pantheon-ai-weekly-usage-widgets/
+
 <p align="center"><b>by <a href="https://solarityai.com">Solarity AI</a>™</b> · Always Better.</p>
 
 [![Tests](https://img.shields.io/github/actions/workflow/status/Solarity-AI/pantheon-ai-weekly-usage-widgets/ci.yml?branch=main&label=tests)](https://github.com/Solarity-AI/pantheon-ai-weekly-usage-widgets/actions/workflows/ci.yml)
 [![Latest release](https://img.shields.io/github/v/release/Solarity-AI/pantheon-ai-weekly-usage-widgets?label=release)](https://github.com/Solarity-AI/pantheon-ai-weekly-usage-widgets/releases/latest)
 [![Website](https://img.shields.io/website?url=https%3A%2F%2Fsolarity-ai.github.io%2Fpantheon-ai-weekly-usage-widgets%2F&label=website)](https://solarity-ai.github.io/pantheon-ai-weekly-usage-widgets/)
-[![Windows 10 and 11](https://img.shields.io/badge/Windows-10%20%7C%2011-0078D4)](#requirements)
+[![Windows 11](https://img.shields.io/badge/Windows-11-0078D4)](#requirements)
 
 <!-- solarity-loc:start -->
 ![~13k lines of code](.github/badges/lines-of-code.svg)
@@ -15,7 +17,7 @@
 
 **Pantheon** puts the weekly usage of your team's Claude, Codex, Antigravity and Grok accounts into 1 pill on the Windows taskbar. It reads each account's quotas from Olympus, so 1 widget on 1 PC shows every seat on every machine, and when each one runs out at its current pace.
 
-**[Website](https://solarity-ai.github.io/pantheon-ai-weekly-usage-widgets/)** · **[Download the latest release](https://github.com/Solarity-AI/pantheon-ai-weekly-usage-widgets/releases/latest)** · [Changelog](CHANGELOG.md)
+**[Download the latest release](https://github.com/Solarity-AI/pantheon-ai-weekly-usage-widgets/releases/latest)** · [Changelog](CHANGELOG.md) · [What is proven](docs/what-is-proven.md)
 
 <img src="docs/images/pantheon-overview-1536.png" width="720" alt="Pantheon’s full-screen usage table showing 8 example accounts and both Antigravity pools.">
 
@@ -23,12 +25,20 @@
 
 Download [**ai-usage-taskbar-widgets.zip**](https://github.com/Solarity-AI/pantheon-ai-weekly-usage-widgets/releases/latest/download/ai-usage-taskbar-widgets.zip), unzip it and double-click **Install Pantheon widget.cmd**. Details in [Install](#install).
 
+## Start with 1 command
+
+```powershell
+powershell -NoProfile -STA -ExecutionPolicy Bypass -File pantheon-widget/pantheon-widget.ps1 --render dist/demo
+```
+
+On a fresh clone in Windows, this draws the pill and the overview with sample readings and saves 36 pictures in `dist/demo`. It needs no account and no token, installs nothing and shows no window.
+
 ## What you get
 
 - **A pill on the taskbar.** It shows each account's full name and a colour-coded weekly percentage, in the System Stats pill's size, highest weekly use first. Ties go by account name, and unknown readings come last. Antigravity shows both of its weekly pools side by side under its name: "G" for Gemini and "C" for Claude and GPT (the tooltip names them in full). An asterisk marks a saved or older reading. Hover over the pill to see its age. A dash means no percentage is available for the current week. If a reading has no reset time, Pantheon keeps it for up to 7 days from the observation.
 - **An overview on click.** It fills the screen above the taskbar. Each row shows the account, machine or seat, weekly usage, the weekly reset, how much of the weekly limit was used in the last 6 and 24 hours, 5-hour usage, today's score, pace and the age of the reading. Grok’s row includes the plan, window duration, extra spend and cap. Its detail also shows prepaid credit. A limit the provider omits says “not offered”. Antigravity has separate rows for its Gemini and its Claude and GPT pools. Pantheon uses the newest readable observation it can match to each account, so a closed app on another machine cannot replace a measured percentage.
 - **Weekly forecast.** Runs out shows when usage will reach 100% at the last 2 hours’ pace, in Central time. Before reset shows how early that is in amber. A check means the limit should last until the reset. “Used up” means the limit has been reached. “No history” means Olympus needs more readings. “Stale” means it needs a fresh reading. A **~** marks a shorter sample. Hover over either value or open the account to see both the 2-hour and 24-hour forecasts in percentage points per hour.
-- **Details per account.** Click a row for its limits, its weekly usage history and the 6 parts of today's score with the points each lost. The score (0–100, green from 80, amber from 50, red below) comes from Company Dashboard; the pill keeps showing weekly usage only.
+- **Details per account.** Click a row for its limits, its weekly usage history and the 6 parts of today's score with the points each lost. The score (0–100, green from 80, amber from 50, plain text below) comes from Company Dashboard; the pill keeps showing weekly usage only.
 - **Alerts.** Windows notifications at 75% and 90% weekly use, tracked per seat.
 - **Light and dark themes**, following Windows, with per-monitor DPI. The pill hides while a full-screen app is in front.
 
@@ -44,7 +54,7 @@ To save the current pill and overview without opening the widget, run this in Wi
 
 ## Requirements
 
-- Windows 10 or 11, with the built-in **Windows PowerShell 5.1**. Nothing to install, no admin rights.
+- Windows 11, with the built-in **Windows PowerShell 5.1**. Windows 10 has it too, but no test run there is recorded yet. Nothing to install, no admin rights.
 - GitHub CLI signed in with read access to Company Dashboard (the seat registry), or a local checkout named by the `PANTHEON_REGISTRY_DIR` environment variable.
 - An Olympus token: open the token page from the widget and create a token in Olympus Settings → AI tool access with only the `olympus.read` permission, then paste it into the widget. Windows encrypts the saved token for the signed-in user.
 - Optional, for today's scores: right-click the pill, choose *Set dashboard score token...* and paste the Company Dashboard score token. It is stored the same way, in its own file, and is sent only to Company Dashboard.

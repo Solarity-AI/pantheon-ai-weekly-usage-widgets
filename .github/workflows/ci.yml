@@ -30,3 +30,6 @@ jobs:
       - name: Verify (generated files, BOMs, links, packaging, both test suites, PSScriptAnalyzer)
         shell: powershell
         run: powershell -NoProfile -ExecutionPolicy Bypass -File tools\verify.ps1
+      - name: 1-command start (the README's command, sample readings only)
+        shell: powershell
+        run: powershell -NoProfile -STA -ExecutionPolicy Bypass -File pantheon-widget/pantheon-widget.ps1 --render dist/demo

@@ -41,11 +41,18 @@ $syncOut = Invoke-Child $ps @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File
 $syncRc = $LASTEXITCODE
 $afterBytes = [IO.File]::ReadAllBytes($badPs1)
 $distAfter = [IO.File]::ReadAllBytes($distPs1)
+Remove-Item -LiteralPath $badPs1 -Force
+[IO.File]::WriteAllText((Join-Path $syncWork '.editorconfig'), "[*.ps1]`ncharset = utf-8`n", (New-Object Text.UTF8Encoding($false)))
+$noBomPs1 = Join-Path $syncWork 'no-bom.ps1'
+[IO.File]::WriteAllText($noBomPs1, "# ok`n", (New-Object Text.UTF8Encoding($false)))
+$ecOut = Invoke-Child $ps @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', (Join-Path $syncWork 'tools\sync.ps1'), '-Check') | Out-String
+$ecRc = $LASTEXITCODE
 $syncOk = ($syncRc -ne 0) -and ($syncOut -match 'bad-cp1252\.ps1: not valid UTF-8') -and
     ([Convert]::ToBase64String($afterBytes) -eq [Convert]::ToBase64String($badBytes)) -and
-    ($distAfter.Length -eq 5)
-if (-not $syncOk) { Write-Host "FAIL tools\sync.ps1 UTF-8/dist guard (rc=$syncRc distLen=$($distAfter.Length))"; $fail++ }
-else { Write-Host 'Sync guard OK (rejects invalid UTF-8 without corruption, ignores dist/)' }
+    ($distAfter.Length -eq 5) -and
+    ($ecRc -ne 0) -and ($ecOut -match 'no-bom\.ps1: no UTF-8 BOM') -and ($ecOut -match '\.editorconfig: missing charset = utf-8-bom')
+if (-not $syncOk) { Write-Host "FAIL tools\sync.ps1 UTF-8/BOM/.editorconfig guard (rc=$syncRc ecRc=$ecRc distLen=$($distAfter.Length))"; $fail++ }
+else { Write-Host 'Sync guard OK (rejects invalid UTF-8, missing BOM, bad .editorconfig; ignores dist/)' }
 
 # Website and README: every local link and image exists (the Website workflow checks it again before deploying).
 $broken = @()

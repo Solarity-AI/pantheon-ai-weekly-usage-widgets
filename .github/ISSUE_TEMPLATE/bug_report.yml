@@ -1,29 +1,29 @@
 name: Bug report
-description: Something in the Claude, Codex or Antigravity widget doesn't work as expected.
+description: Something in the Pantheon widget doesn't work as expected.
 labels: [bug]
 body:
   - type: markdown
     attributes:
       value: |
         Thanks for reporting. For a security problem, use [private reporting](https://github.com/Solarity-AI/pantheon-ai-weekly-usage-widgets/security/advisories/new) instead.
-        Never paste tokens, `.credentials.json`, `auth.json` or your email address here.
+        Never paste Olympus tokens, Company Dashboard score tokens, `olympus-token.dpapi`, `day-scores-token.dpapi`, or your email address here.
   - type: dropdown
     id: widget
     attributes:
-      label: Which widget?
+      label: Which area?
       options:
-        - Claude
-        - Codex
-        - Antigravity
-        - More than one
+        - Pantheon overview / seat detail
+        - Pantheon taskbar pill
+        - Installer / uninstaller / updater
+        - Other
     validations:
       required: true
   - type: input
     id: version
     attributes:
       label: Widget version
-      description: Right-click the pill → About shows it, e.g. 1.1.0.
-      placeholder: 1.1.0
+      description: Right-click the pill → About shows it, e.g. 1.28.2.
+      placeholder: 1.28.2
     validations:
       required: true
   - type: input

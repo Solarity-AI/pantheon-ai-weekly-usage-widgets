@@ -134,6 +134,47 @@ check "$([ "$(ok upd --register --widget "$w" --repo 'not a repo' --installer li
 check "$([ "$(ok upd --register --widget "$w" --repo Solarity-AI/test-widget --installer ../x.sh)" = 2 ]; echo $?)" 'an installer path outside the repo is refused'
 check "$([ "$(ok upd --run --widget 'Never Registered')" = 3 ]; echo $?)" 'a check for an unregistered widget says so (exit 3)'
 
+# --- SIGTERM exits immediately after releasing run.lock instead of continuing unlocked
+sigbin="$root/sigbin"; mkdir -p "$sigbin"
+cat > "$sigbin/curl" <<'EOF'
+#!/bin/sh
+sleep 1
+printf '{"tag_name":"v2.0.0"}\n'
+EOF
+chmod 755 "$sigbin/curl"
+before_res=$(cfg lastResult)
+PATH="$sigbin:$PATH" sh "$script" --run --widget "$w" >/dev/null 2>&1 &
+sig_pid=$!
+sleep 0.2
+kill -TERM "$sig_pid" 2>/dev/null || true
+wait "$sig_pid"
+sig_rc=$?
+check "$([ "$sig_rc" = 143 ] && [ ! -d "$state/run.lock" ] && [ "$(cfg lastResult)" = "$before_res" ] && [ ! -f "$root/installed-v2.0.0" ]; echo $?)" 'SIGTERM stops --run cleanly, removes run.lock, and does not keep executing unlocked'
+
+# --- crontab marker matching is end-of-line anchored (a shorter slug never deletes a longer widget's cron line)
+cronbin="$root/cronbin"; mkdir -p "$cronbin"
+cronfile="$root/fake-crontab"
+printf '15 * * * * /bin/sh /tmp/a.sh --run # solarity-widget-release-update:pantheon-usage-widget\n' > "$cronfile"
+cat > "$cronbin/systemctl" <<'EOF'
+#!/bin/sh
+exit 1
+EOF
+cat > "$cronbin/crontab" <<EOF
+#!/bin/sh
+if [ "\${1:-}" = -l ]; then cat "$cronfile" 2>/dev/null || exit 1; exit 0; fi
+if [ "\${1:-}" = - ]; then cat > "$cronfile.new" && mv "$cronfile.new" "$cronfile"; exit 0; fi
+exit 1
+EOF
+chmod 755 "$cronbin/systemctl" "$cronbin/crontab"
+PATH="$cronbin:$PATH" SOLARITY_WIDGET_UPDATE_NO_TASK=1 SOLARITY_WIDGET_UPDATE_PLATFORM=linux upd --register --widget "Pantheon" --repo Solarity-AI/test-widget --installer linux/install.sh --source-dir "$first" >/dev/null 2>&1
+st_prefix=$(PATH="$cronbin:$PATH" SOLARITY_WIDGET_UPDATE_PLATFORM=linux upd --status --widget "Pantheon" 2>&1)
+PATH="$cronbin:$PATH" SOLARITY_WIDGET_UPDATE_NO_TASK=0 SOLARITY_WIDGET_UPDATE_PLATFORM=linux upd --register --widget "Pantheon" --repo Solarity-AI/test-widget --installer linux/install.sh --source-dir "$first" >/dev/null 2>&1
+st_added=$(grep -c -E '# solarity-widget-release-update:pantheon$' "$cronfile" || true)
+PATH="$cronbin:$PATH" SOLARITY_WIDGET_UPDATE_NO_TASK=0 SOLARITY_WIDGET_UPDATE_PLATFORM=linux upd --unregister --widget "Pantheon" >/dev/null 2>&1
+st_kept=$(grep -c -F '# solarity-widget-release-update:pantheon-usage-widget' "$cronfile" || true)
+st_gone=$(grep -c -E '# solarity-widget-release-update:pantheon$' "$cronfile" || true)
+check "$(printf '%s' "$st_prefix" | grep -q 'schedule: missing' && [ "$st_added" = 1 ] && [ "$st_kept" = 1 ] && [ "$st_gone" = 0 ]; echo $?)" 'crontab matching is anchored so a prefix slug never misreports or removes another widget'
+
 # --- unregister
 upd --unregister --widget "$w" >/dev/null 2>&1
 check "$([ $? = 0 ] && [ ! -d "$state" ]; echo $?)" 'unregister removes the state folder'

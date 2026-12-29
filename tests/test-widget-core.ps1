@@ -81,6 +81,21 @@ $bytes = [Text.Encoding]::UTF8.GetBytes("INSTALLER-EXIT:0`r`n"); $fsHold.Write($
 $rsText = Read-SharedText $openLog
 $fsHold.Dispose(); Remove-Item -LiteralPath $openLog -Force
 Check 'installer reads its log while the transcript holds it open' ($rsText -match 'INSTALLER-EXIT:0') $rsText
+$uAst = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $Dir 'uninstall.ps1'), [ref]$null, [ref]$null)
+$uReadFn = @($uAst.FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Read-SharedText' }, $true))
+$uSrc = [IO.File]::ReadAllText((Join-Path $Dir 'uninstall.ps1'))
+$uRsText = ''
+if ($uReadFn.Count -gt 0) {
+    . ([scriptblock]::Create($uReadFn[0].Extent.Text))
+    $openULog = Join-Path $env:TEMP ('rsu-' + [Guid]::NewGuid().ToString('N') + '.log')
+    $fsU = New-Object IO.FileStream($openULog, [IO.FileMode]::Create, [IO.FileAccess]::Write, [IO.FileShare]::Read)
+    $uBytes = [Text.Encoding]::UTF8.GetBytes("UNINSTALLER-EXIT:0`r`n"); $fsU.Write($uBytes, 0, $uBytes.Length); $fsU.Flush()
+    $uRsText = Read-SharedText $openULog
+    $fsU.Dispose(); Remove-Item -LiteralPath $openULog -Force
+}
+Check 'uninstaller reads its log with Read-SharedText while the transcript holds it open' (
+    $uReadFn.Count -gt 0 -and $uRsText -match 'UNINSTALLER-EXIT:0' -and
+    $uSrc -notmatch 'ReadAll(Text|Lines)\s*\(\s*\$log\s*\)') "fn=$($uReadFn.Count) text=$uRsText"
 # Installer rollback: the functions run in a scratch folder (the installer itself is never run).
 $iAst.FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -in 'Backup-PreviousInstall', 'Restore-PreviousInstall', 'Remove-PreviousInstall' }, $true) | ForEach-Object { . ([scriptblock]::Create($_.Extent.Text)) }
 $rbDir = Join-Path $Root 'rollback'; [void](New-Item -ItemType Directory -Path $rbDir -Force)

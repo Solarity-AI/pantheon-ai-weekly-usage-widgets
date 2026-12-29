@@ -70,6 +70,7 @@ task_file=${SOLARITY_WIDGET_UPDATE_TASK_FILE:-}
 unit="solarity-$slug-release-update"
 label="ai.solarity.$slug.release-update"
 cron_mark="# solarity-widget-release-update:$slug"
+cron_re="(^|[[:space:]])${cron_mark}\$"
 
 log() {
   line="$(date '+%Y-%m-%d %H:%M:%S') $(printf '%-5s' "$1") $2"
@@ -152,7 +153,7 @@ has_schedule() {
   if [ -n "$task_file" ]; then [ -f "$task_file" ]; return; fi
   if [ "$platform" = macos ]; then [ -f "$HOME/Library/LaunchAgents/$label.plist" ]; return; fi
   [ -f "${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/$unit.timer" ] && return 0
-  command -v crontab >/dev/null 2>&1 && crontab -l 2>/dev/null | grep -q -F "$cron_mark"
+  command -v crontab >/dev/null 2>&1 && crontab -l 2>/dev/null | grep -q -E "$cron_re"
 }
 
 add_schedule() {
@@ -183,15 +184,15 @@ add_schedule() {
   fi
   command -v crontab >/dev/null 2>&1 || return 1
   q=$(printf '%s' "$self" | sed "s/'/'\\\\''/g")
-  { crontab -l 2>/dev/null | grep -v -F "$cron_mark"
+  { crontab -l 2>/dev/null | grep -v -E "$cron_re"
     printf "%s * * * * /bin/sh '%s' --run --widget '%s' >/dev/null 2>&1 %s\n" "$minute" "$q" "$widget" "$cron_mark"; } | crontab - || return 1
   sched="crontab line"
 }
 
 remove_cron() {
   command -v crontab >/dev/null 2>&1 || return 0
-  if crontab -l 2>/dev/null | grep -q -F "$cron_mark"; then
-    crontab -l 2>/dev/null | grep -v -F "$cron_mark" | crontab - 2>/dev/null || true
+  if crontab -l 2>/dev/null | grep -q -E "$cron_re"; then
+    crontab -l 2>/dev/null | grep -v -E "$cron_re" | crontab - 2>/dev/null || true
   fi
 }
 
@@ -254,7 +255,7 @@ if [ "$mode" = status ]; then
     [ -f "$HOME/Library/LaunchAgents/$label.plist" ] && echo "schedule: LaunchAgent $label, every hour" || echo "schedule: missing"
   elif command -v systemctl >/dev/null 2>&1 && systemctl --user is-enabled "$unit.timer" >/dev/null 2>&1; then
     echo "schedule: $unit.timer, next $(systemctl --user show "$unit.timer" -p NextElapseUSecRealtime --value 2>/dev/null)"
-  elif command -v crontab >/dev/null 2>&1 && crontab -l 2>/dev/null | grep -q -F "$cron_mark"; then
+  elif command -v crontab >/dev/null 2>&1 && crontab -l 2>/dev/null | grep -q -E "$cron_re"; then
     echo "schedule: crontab line, every hour"
   else echo "schedule: missing"; fi
   echo "last check: $c_check $c_result"
@@ -268,7 +269,9 @@ if ! mkdir "$lock" 2>/dev/null; then
   if [ -n "$(find "$lock" -maxdepth 0 -mmin +30 2>/dev/null)" ]; then rm -rf "$lock"; mkdir "$lock" 2>/dev/null || exit 0
   else log INFO "$widget: another check is running"; exit 0; fi
 fi
-trap 'rm -rf "$lock"' EXIT INT TERM
+trap 'rm -rf "$lock"' EXIT
+trap 'rm -rf "$lock"; trap - EXIT; exit 130' INT
+trap 'rm -rf "$lock"; trap - EXIT; exit 143' TERM
 fail() {
   cfg_load; c_check=$(now); c_result="failed: $1"; cfg_save
   log FAIL "$widget: $1"; trim_log; exit 1

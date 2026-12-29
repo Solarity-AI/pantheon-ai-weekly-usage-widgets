@@ -4,6 +4,8 @@ Each release is listed here, newest first. The version is `$script:Version` in `
 
 ## Unreleased
 
+**Fixed (Windows):** Pantheon cards no longer clip their drop shadow into grey square corner wedges on light or dark themes, the 360 px overview fades smoothly into a footer divider with aligned row dots and top-aligned `Weekly` labels, wide overview rows have cleaner bottom clearance, and nearly-full (`99.72%`) detail limit chips render warm orange instead of red.
+
 **Fixed (Windows):** seats that share a display label keep receiving their readings when Olympus names the account, and readings explicitly named for an unlisted account are no longer attributed to another seat.
 
 **Fixed (Windows):** Claude weekly readings without a reset time now expire after 7 days just like other providers, and Claude Fable limits keep their reset time, alerts and burn-up chart across polls where Olympus omits `resetsAt`.

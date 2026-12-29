@@ -2300,9 +2300,9 @@ $script:CardXaml = @'
         ShowInTaskbar="False" Topmost="True" ResizeMode="NoResize" SizeToContent="Height" Width="796"
         ShowActivated="False" Opacity="0" Left="-32000" Top="-32000" UseLayoutRounding="True"
         TextOptions.TextFormattingMode="Display" IsHitTestVisible="False" FontFamily="Segoe UI Variable Text, Segoe UI">
-  <Border x:Name="Card" Margin="14" CornerRadius="12" BorderThickness="1" Padding="22,16,22,14" ClipToBounds="True">
+  <Border x:Name="Card" Margin="14" CornerRadius="12" BorderThickness="1" Padding="22,16,22,14">
     <Border.Effect>
-      <DropShadowEffect BlurRadius="24" ShadowDepth="4" Direction="270" Opacity="0.35" Color="#000000"/>
+      <DropShadowEffect BlurRadius="20" ShadowDepth="3" Direction="270" Opacity="0.28" Color="#000000"/>
     </Border.Effect>
     <StackPanel>
       <Grid>
@@ -3124,6 +3124,7 @@ function Add-LimitRow {
     # 23h 1m" and, for windows longer than a day, the change over the last 24 hours.
     param([string]$Label, $Window, $Theme, [bool]$First = $false, $Samples = @(), [bool]$ShowBar = $true)
     $m = Get-LimitRowModel $Label $Window $Samples
+    if ($script:ProductKey -eq 'pantheon' -and $null -ne $m.left) { $m.level = Get-PantheonLevel (100.0 - [double]$m.left) }
     $src = $script:Themes[$Theme.name]
     $panel = New-Object Windows.Controls.StackPanel
     $panel.Margin = '0,10,0,2'
@@ -3132,10 +3133,16 @@ function Add-LimitRow {
     $head.LastChildFill = $true
     $chip = New-Object Windows.Controls.Border
     $chip.CornerRadius = 11; $chip.Padding = '10,2,10,3'; $chip.VerticalAlignment = 'Center'; $chip.Margin = '10,0,0,0'
-    $chip.Background = Get-TintBrush $src[$m.level + 'Chip'] $(if ($Theme.name -eq 'dark') { 0x2E } else { 0x1F })
+    $chipHex = $src[$m.level + 'Chip']
+    $chipBrush = $Theme[$m.level + 'ChipB']
+    if ($script:ProductKey -eq 'pantheon' -and $m.level -eq 'orange' -and $Theme.name -eq 'light') {
+        $chipHex = '#FFA64700'
+        $chipBrush = Get-Brush $chipHex
+    }
+    $chip.Background = Get-TintBrush $chipHex $(if ($Theme.name -eq 'dark') { 0x2E } else { 0x1F })
     $showWhole = $m.whole_percent -and $null -ne $m.left -and (Test-QuotaPercentDecimal (100.0 - $m.left))
     if ($showWhole) {
-        $chipText = New-TextBlock '' 14.7 $Theme[$m.level + 'ChipB'] 'SemiBold'
+        $chipText = New-TextBlock '' 14.7 $chipBrush 'SemiBold'
         [void]$chipText.Inlines.Add((New-Object Windows.Documents.Run $m.used_text))
         $approxRun = New-Object Windows.Documents.Run (([string][char]0x2009) + [char]0x2248)
         $approxRun.FontSize = 11.5; $approxRun.Foreground = $Theme.dimB; $approxRun.FontWeight = 'Normal'
@@ -3144,7 +3151,7 @@ function Add-LimitRow {
         $chip.ToolTip = 'source reports whole percent'
         [Windows.Automation.AutomationProperties]::SetHelpText($chip, 'source reports whole percent')
     } else {
-        $chip.Child = New-TextBlock $m.used_text 14.7 $Theme[$m.level + 'ChipB'] 'SemiBold'
+        $chip.Child = New-TextBlock $m.used_text 14.7 $chipBrush 'SemiBold'
     }
     $chip.Child.TextWrapping = 'NoWrap'
     [Windows.Controls.DockPanel]::SetDock($chip, 'Right')
@@ -3163,7 +3170,7 @@ function Add-LimitRow {
         $foot.Margin = '0,7,0,0'
         if ($m.trend) {
             $up = ($null -ne $m.trend_delta -and $m.trend_delta -ge 0.5)
-            $tt = New-TextBlock $m.trend 14.7 $(if ($up) { $Theme[$m.level + 'ChipB'] } else { $Theme.dimB }) $(if ($up) { 'SemiBold' } else { 'Normal' })
+            $tt = New-TextBlock $m.trend 14.7 $(if ($up) { $chipBrush } else { $Theme.dimB }) $(if ($up) { 'SemiBold' } else { 'Normal' })
             $tt.TextWrapping = 'NoWrap'; $tt.Margin = '10,0,0,0'
             [Windows.Controls.DockPanel]::SetDock($tt, 'Right')
             [void]$foot.Children.Add($tt)

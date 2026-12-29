@@ -4,6 +4,8 @@ Each release is listed here, newest first. The version is `$script:Version` in `
 
 ## Unreleased
 
+**Fixed (Windows):** a seat in the Company Dashboard registry that omits `olympusCollectors` or sets `otherNames` to `null` now loads cleanly instead of causing the whole seat registry to fail.
+
 ## 1.28.2 (2026-12-20)
 
 **Fixed (Windows):** An account without a fresh reading (Kronos after its weekly reset) now says in the overview and its detail since when it has no fresh reading and why, including the error a collector reports, instead of only "read 1d ago" and an empty detail.

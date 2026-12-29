@@ -187,6 +187,20 @@ try {
 
     $r = Invoke-Updater @('-Run', '-Widget', 'Nobody Here')
     Check ($r.Code -eq 3) 'an unregistered widget exits 3'
+    Set-Content -LiteralPath (Join-Path $state 'config.json') -Value '{truncated' -Encoding UTF8
+    $r = Invoke-Updater @('-Run', '-Widget', $wname)
+    Check ($r.Code -eq 3 -and (Get-Content -LiteralPath $log -Raw) -match 'config\.json could not be parsed') 'a corrupt config.json logs a warning and exits 3 on -Run'
+    $r = Invoke-Updater (@('-Register') + $reg + @('-SourceDir', (Join-Path $root 'cs')))
+    Check ($r.Code -eq 0 -and (Get-Cfg).version -eq '3.4.5') 're-registering repairs a corrupt config.json'
+    $mName = "Local\SolarityWidgetReleaseUpdate-test-widget-$tag8"
+    $abHolder = New-Object Threading.Mutex($false, $mName)
+    try {
+        $abProc = Start-Process -FilePath (Join-Path $PSHOME 'powershell.exe') -NoNewWindow -Wait -PassThru -ArgumentList @(
+            '-NoProfile', '-NonInteractive', '-Command', "`$m = New-Object Threading.Mutex(`$false, '$mName'); [void]`$m.WaitOne()")
+        $abProc.Dispose()
+        $r = Invoke-Updater @('-Run', '-Widget', $wname)
+        Check ($r.Code -eq 0 -and (Get-Cfg).lastResult -like 'up to date*') 'an abandoned mutex from a killed updater does not crash -Run'
+    } finally { $abHolder.Dispose() }
     $r = Invoke-Updater @('-Widget', $wname)
     Check ($r.Code -eq 2) 'no mode is a usage error'
     $r = Invoke-Updater @('-Run', '-Widget', '..\evil')

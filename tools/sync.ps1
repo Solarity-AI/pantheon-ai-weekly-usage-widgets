@@ -59,6 +59,14 @@ foreach ($f in Get-ChildItem -Path $root -Recurse -Filter *.ps1) {
     [void][System.Management.Automation.Language.Parser]::ParseFile($f.FullName, [ref]$t, [ref]$e)
     foreach ($x in @($e)) { $failed += "$($f.Name) line $($x.Extent.StartLineNumber): $($x.Message)" }
 }
+# Every text file must be valid UTF-8 (#608): AGENTS.md carried a broken byte (0xC2 before a plain space instead of a
+# no-break space) from #560 on, which every reader and agent saw as "AIÂ Usage" or a replacement character.
+$strict = New-Object Text.UTF8Encoding($false, $true)
+$textExt = @('.md', '.ps1', '.psd1', '.cs', '.sh', '.yml', '.yaml', '.html', '.css', '.js', '.json', '.txt', '.cmd', '.cff', '.xml', '.svg')
+foreach ($f in Get-ChildItem -Path $root -Recurse -File | Where-Object { $textExt -contains $_.Extension.ToLowerInvariant() -and $_.FullName.Substring($root.Length) -notmatch '^[\\/](\.git|dist|node_modules)[\\/]' }) {
+    try { [void]$strict.GetString([IO.File]::ReadAllBytes($f.FullName)) }
+    catch { $failed += "$($f.FullName.Substring($root.Length + 1)): not valid UTF-8 ($($_.Exception.GetBaseException().Message))" }
+}
 if ($stale.Count -gt 0) { $failed += "out of date (run tools\sync.ps1): $($stale -join ', ')" }
 if ($failed.Count -gt 0) { $failed | ForEach-Object { Write-Host "FAIL $_" }; exit 1 }
-'All scripts parse, have a UTF-8 BOM, and the generated parts are up to date.'
+'All scripts parse, have a UTF-8 BOM, every text file is valid UTF-8, and the generated parts are up to date.'

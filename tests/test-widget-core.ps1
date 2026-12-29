@@ -292,7 +292,7 @@ Check 'card size: 2 columns from 760 zoomed DIP (836 DIP: 835 has 1, 837 has 2)'
 Check 'card zoom: the card is drawn zoom times larger (a LayoutTransform), the window is the zoomed card plus its 28 DIP margin' ($srcW -match '\$ui\.Card\.LayoutTransform = \$zt' -and $srcW -match '\$Window\.Width = \$Layout\.width \* \$Layout\.zoom \+ 28') ''
 Check 'card fit: the chart is never shorter than 90 DIP' ($srcW -match 'if \(\$h -lt \$lay\.chart_min_height\) \{ \$ui\.ChartPanel\.Visibility = ''Collapsed'' \}') ''
 Check 'card fit: fixed height (Card.Height, not a cap) and the chart grows into spare height' ($srcW -match '\$ui\.Card\.Height = \$Layout\.height' -and $srcW -match '\$step = \[Math\]::Floor\(-\$over \+ \[Math\]::Max\(0\.0, \$lr\)\)') ''
-Check 'card: never clickable (IsHitTestVisible False), so no click area can lie outside it' ($script:CardXaml -match 'IsHitTestVisible="False"' -and $srcW -notmatch 'CardWindow\.IsHitTestVisible\s*=\s*\$true') ''
+Check 'card: starts non-clickable in XAML and enables hit testing only for Pantheon' ($script:CardXaml -match 'IsHitTestVisible="False"' -and $srcW -match "(?s)if \(\$script:ProductKey -eq 'pantheon'\) \{[^}]*\$card\.IsHitTestVisible = \$true") ''
 
 # ---- accent text: every product accent stays readable on both themes (>= 4.5:1), never pink
 $acOk = $true; $acInfo = @()
@@ -525,7 +525,10 @@ $hp2 = Join-Path $Root 'history2.json'
 [IO.File]::WriteAllText($hp2, (ConvertTo-HistoryJson $hm $nU))
 $hm2 = Read-History $hp2
 Check 'history v2: per-model and credit series round-trip' ($hm2.m['seven_day_fable'].Count -eq 1 -and $hm2.m['seven_day_fable'][0].u -eq 2 -and $hm2.c.Count -eq 1 -and $hm2.c[0].v -eq 62500 -and $hm2.w.Count -eq 1) ([IO.File]::ReadAllText($hp2))
-Check 'history v1 files still load' ((Read-History $hp).w.Count -ge 0) ''
+$hpV1 = Join-Path $Root 'history-v1.json'
+[IO.File]::WriteAllText($hpV1, ('{{"v":1,"w":[{{"t":{0},"u":45,"r":{1}}}],"s":[{{"t":{0},"u":12,"r":{2}}}]}}' -f ($nU - 600), $rU, ($nU + 3600)))
+$hv1 = Read-History $hpV1
+Check 'history v1 files still load' ($hv1.w.Count -eq 1 -and $hv1.w[0].u -eq 45 -and $hv1.s.Count -eq 1 -and $hv1.s[0].u -eq 12 -and $hv1.m.Count -eq 0 -and $hv1.c.Count -eq 0) ([IO.File]::ReadAllText($hpV1))
 
 # ---- alert snooze
 $sz = ConvertTo-Settings $null 60
@@ -795,22 +798,41 @@ Check '--probe: a failed collector exits 5 and the report goes to stdout without
 # ---- start-up smoke: the real widget starts as install.ps1 starts it, logs "started v" and stays running.
 # v1.9.0 + #184 died at once (Get-CardLayout called with 2 of its 4 sizes threw before the first log line); the
 # function tests and --render never run Start-Widget. Own app name (mutex, folder) so an installed widget can't
-# collide, the fake collector from --probe, a fake LOCALAPPDATA.
+# collide, a Pantheon-schema fake collector, and a fake LOCALAPPDATA.
 $suDir = Join-Path $Root 'startup'; [void](New-Item -ItemType Directory -Path $suDir -Force)
 # Concurrent test runs share the Windows session, so each needs a distinct widget mutex.
 $suName = 'PantheonWidgetSmokeTest' + [Guid]::NewGuid().ToString('N')
 $suSrc = [IO.File]::ReadAllText($Widget) -replace "(?m)^(\`$script:AppName\s*=\s*)'[^']+'", "`$1'$suName'"
+$suFakeCollector = @'
+param([switch]$Force)
+$now = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
+[Console]::Out.Write((ConvertTo-Json -Depth 9 -Compress -InputObject ([ordered]@{
+    schema_version = 1; status = 'ok'; message = ''; scoresStatus = 'no_token'; scoresMessage = ''
+    seats = @([ordered]@{
+        id = 'alpha'; seatId = 'alpha'; tool = 'claude'; name = 'Alpha'; machine = 'Test'
+        weekly = 42; weeklyWhole = $true; fiveHour = 15; fiveHourWhole = $true
+        activeLimit = 'all'; weeklyAll = [ordered]@{ used = 42; whole = $true; reset = ($now + 172800) }; weeklyFable = $null
+        pace2h = 0.5; pace2hPartial = $false; pace24h = 0.5
+        last6h = 3.0; last24h = 12.0; last6hNote = ''; last24hNote = ''
+        reset = ($now + 172800); sessionReset = ($now + 7200); lastRead = ($now - 30)
+        redeemableResets = [ordered]@{ status = 'unreadable'; count = $null; expiresAt = $null; source = 'test' }
+        subscription = $null; score = $null; stale = $false; staleCause = $null
+        history = @([ordered]@{ t = ($now - 30); p = 42 }); historyAll = @([ordered]@{ t = ($now - 30); p = 42 }); historyFable = @(); scoped = @()
+    })
+})))
+exit 0
+'@
 [IO.File]::WriteAllText((Join-Path $suDir 'pantheon-widget.ps1'), $suSrc, (New-Object Text.UTF8Encoding($true)))
-[IO.File]::WriteAllText((Join-Path $suDir 'pantheon-usage.ps1'), $fakeCollector, (New-Object Text.UTF8Encoding($true)))
-foreach ($helper in 'pantheon-view.ps1', 'pantheon-alerts.ps1') { Copy-Item -LiteralPath (Join-Path $Dir $helper) -Destination $suDir }
+[IO.File]::WriteAllText((Join-Path $suDir 'pantheon-usage.ps1'), $suFakeCollector, (New-Object Text.UTF8Encoding($true)))
+foreach ($helper in 'pantheon-view.ps1', 'pantheon-alerts.ps1', 'pantheon-credentials.ps1') { Copy-Item -LiteralPath (Join-Path $Dir $helper) -Destination $suDir }
 $suLad = Join-Path $Root 'startup-lad'; [void](New-Item -ItemType Directory -Path $suLad -Force)
 $suLog = Join-Path $suLad "$suName\widget.log"
-$suProc = $null; $suStarted = $false; $suAlive = $false; $suLines = ''
+$suProc = $null; $suStarted = $false; $suAlive = $false; $suLines = ''; $suFullLog = ''
 try {
-    $env:LOCALAPPDATA = $suLad; $env:PROBE_FAKE_EXIT = '0'
+    $env:LOCALAPPDATA = $suLad
     $suProc = Start-Process -FilePath (Join-Path $PSHOME 'powershell.exe') -WindowStyle Hidden -PassThru -WorkingDirectory $suDir -ArgumentList @(
         '-NoProfile', '-STA', '-WindowStyle', 'Hidden', '-ExecutionPolicy', 'Bypass', '-File', ('"{0}"' -f (Join-Path $suDir 'pantheon-widget.ps1')))
-    $env:LOCALAPPDATA = $saveLad; Remove-Item Env:\PROBE_FAKE_EXIT -ErrorAction SilentlyContinue
+    $env:LOCALAPPDATA = $saveLad
     $suDeadline = [DateTime]::UtcNow.AddSeconds(45)
     while ([DateTime]::UtcNow -lt $suDeadline -and -not $suProc.HasExited) {
         Start-Sleep -Milliseconds 500
@@ -819,16 +841,23 @@ try {
     if ($suStarted) { Start-Sleep -Seconds 5 }
     $suAlive = -not $suProc.HasExited
 } finally {
-    $env:LOCALAPPDATA = $saveLad; Remove-Item Env:\PROBE_FAKE_EXIT -ErrorAction SilentlyContinue
+    $env:LOCALAPPDATA = $saveLad
     if ($null -ne $suProc -and -not $suProc.HasExited) {
         foreach ($c in @(Get-CimInstance Win32_Process -Filter ('ParentProcessId={0}' -f $suProc.Id) -ErrorAction SilentlyContinue)) { Stop-Process -Id $c.ProcessId -Force -ErrorAction SilentlyContinue }
         Stop-Process -Id $suProc.Id -Force -ErrorAction SilentlyContinue
     }
-    if (Test-Path -LiteralPath $suLog) { $suLines = (@(Get-Content -LiteralPath $suLog) | Select-Object -Last 4) -join ' | ' }
+    if (Test-Path -LiteralPath $suLog) {
+        $suFullLog = [IO.File]::ReadAllText($suLog)
+        $suLines = (@(Get-Content -LiteralPath $suLog) | Select-Object -Last 6) -join ' | '
+    }
 }
-Check 'start-up: the widget logs "started v" within 45 s and is still running 5 s later (no fatal start error)' ($suStarted -and $suAlive -and $suLines -notmatch 'fatal:') "started=$suStarted alive=$suAlive exit=$(if ($suProc -and $suProc.HasExited) { $suProc.ExitCode }) log: $suLines"
+Check 'start-up: the widget logs "started v" within 45 s and stays running 5 s later with no runtime errors' (
+    $suStarted -and $suAlive -and $suFullLog -notmatch '(fatal|render error|refresh error|alerts error|unhandled):') (
+    "started=$suStarted alive=$suAlive exit=$(if ($suProc -and $suProc.HasExited) { $suProc.ExitCode }) log: $suLines")
 
 $results | Format-Table -AutoSize -Wrap | Out-String -Width 220
 # Each failure's detail on its own line, so a CI log says what failed, not only which check.
 $results | Where-Object Result -eq 'FAIL' | ForEach-Object { 'FAIL detail: {0} :: {1}' -f $_.Check, $_.Detail }
-"PASS={0} FAIL={1}" -f @($results | Where-Object Result -eq 'PASS').Count, @($results | Where-Object Result -eq 'FAIL').Count
+$failCount = @($results | Where-Object Result -eq 'FAIL').Count
+"PASS={0} FAIL={1}" -f @($results | Where-Object Result -eq 'PASS').Count, $failCount
+if ($failCount -gt 0) { exit 1 }

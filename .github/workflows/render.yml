@@ -46,7 +46,10 @@ jobs:
               $out = "dist/render/$monitor"
               powershell -NoProfile -STA -ExecutionPolicy Bypass -File pantheon-widget/pantheon-widget.ps1 --render $out --monitor $monitor --work-area $work --scales $env:SCALES
               if ($LASTEXITCODE -ne 0) { Write-Host "::error::render at $monitor failed"; $fail++ }
-              Get-Content -LiteralPath "$out/card-sizes.txt" -ErrorAction SilentlyContinue | ForEach-Object { "$monitor $_" }
+              Get-Content -LiteralPath "$out/card-sizes.txt" -ErrorAction SilentlyContinue | ForEach-Object {
+                  "$monitor $_"
+                  if ($_ -match '\bCLIPPED\b') { Write-Host "::error::Clipped render at ${monitor}: $_"; $fail++ }
+              }
           }
           if ($fail -gt 0) { exit 1 }
       - name: Keep the renders

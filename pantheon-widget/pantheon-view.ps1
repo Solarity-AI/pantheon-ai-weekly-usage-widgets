@@ -793,10 +793,10 @@ function Add-PantheonRow {
         # Keep the share on the name line and give the metrics the full width underneath.
         $account.TextWrapping = 'Wrap'; $account.TextTrimming = 'None'
         $nameLine = New-Object Windows.Controls.DockPanel
-        $weekly.Margin = '6,-2,0,0'
+        $weekly.VerticalAlignment = 'Top'; $weekly.Margin = '6,-2,0,0'
         [Windows.Controls.DockPanel]::SetDock($weekly, 'Right')
         $weeklyLabel = New-TextBlock 'Weekly' 14 $T.dimB
-        $weeklyLabel.VerticalAlignment = 'Center'; $weeklyLabel.Margin = '8,0,0,0'
+        $weeklyLabel.VerticalAlignment = 'Top'; $weeklyLabel.Margin = '8,3,0,0'
         [Windows.Controls.DockPanel]::SetDock($weeklyLabel, 'Right')
         [void]$nameLine.Children.Add($weekly); [void]$nameLine.Children.Add($weeklyLabel)
         [void]$nameLine.Children.Add($account)
@@ -826,7 +826,7 @@ function Add-PantheonRow {
         [void]$identity.Children.Add($account)
         [void]$identity.Children.Add($sub)
         $who = New-Object Windows.Controls.DockPanel
-        $who.Name = 'Who'
+        $who.Name = 'Who'; $who.Margin = '0,4,0,5'
         [void]$who.Children.Add($dot); [void]$who.Children.Add($identity)
         $body = New-PantheonGrid
         Add-PantheonCell $body $who 0

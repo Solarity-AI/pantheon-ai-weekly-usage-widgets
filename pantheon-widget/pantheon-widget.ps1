@@ -3133,10 +3133,16 @@ function Add-LimitRow {
     $head.LastChildFill = $true
     $chip = New-Object Windows.Controls.Border
     $chip.CornerRadius = 11; $chip.Padding = '10,2,10,3'; $chip.VerticalAlignment = 'Center'; $chip.Margin = '10,0,0,0'
-    $chip.Background = Get-TintBrush $src[$m.level + 'Chip'] $(if ($Theme.name -eq 'dark') { 0x2E } else { 0x1F })
+    $chipHex = $src[$m.level + 'Chip']
+    $chipBrush = $Theme[$m.level + 'ChipB']
+    if ($script:ProductKey -eq 'pantheon' -and $m.level -eq 'orange' -and $Theme.name -eq 'light') {
+        $chipHex = '#FFA64700'
+        $chipBrush = Get-Brush $chipHex
+    }
+    $chip.Background = Get-TintBrush $chipHex $(if ($Theme.name -eq 'dark') { 0x2E } else { 0x1F })
     $showWhole = $m.whole_percent -and $null -ne $m.left -and (Test-QuotaPercentDecimal (100.0 - $m.left))
     if ($showWhole) {
-        $chipText = New-TextBlock '' 14.7 $Theme[$m.level + 'ChipB'] 'SemiBold'
+        $chipText = New-TextBlock '' 14.7 $chipBrush 'SemiBold'
         [void]$chipText.Inlines.Add((New-Object Windows.Documents.Run $m.used_text))
         $approxRun = New-Object Windows.Documents.Run (([string][char]0x2009) + [char]0x2248)
         $approxRun.FontSize = 11.5; $approxRun.Foreground = $Theme.dimB; $approxRun.FontWeight = 'Normal'
@@ -3145,7 +3151,7 @@ function Add-LimitRow {
         $chip.ToolTip = 'source reports whole percent'
         [Windows.Automation.AutomationProperties]::SetHelpText($chip, 'source reports whole percent')
     } else {
-        $chip.Child = New-TextBlock $m.used_text 14.7 $Theme[$m.level + 'ChipB'] 'SemiBold'
+        $chip.Child = New-TextBlock $m.used_text 14.7 $chipBrush 'SemiBold'
     }
     $chip.Child.TextWrapping = 'NoWrap'
     [Windows.Controls.DockPanel]::SetDock($chip, 'Right')
@@ -3164,7 +3170,7 @@ function Add-LimitRow {
         $foot.Margin = '0,7,0,0'
         if ($m.trend) {
             $up = ($null -ne $m.trend_delta -and $m.trend_delta -ge 0.5)
-            $tt = New-TextBlock $m.trend 14.7 $(if ($up) { $Theme[$m.level + 'ChipB'] } else { $Theme.dimB }) $(if ($up) { 'SemiBold' } else { 'Normal' })
+            $tt = New-TextBlock $m.trend 14.7 $(if ($up) { $chipBrush } else { $Theme.dimB }) $(if ($up) { 'SemiBold' } else { 'Normal' })
             $tt.TextWrapping = 'NoWrap'; $tt.Margin = '10,0,0,0'
             [Windows.Controls.DockPanel]::SetDock($tt, 'Right')
             [void]$foot.Children.Add($tt)

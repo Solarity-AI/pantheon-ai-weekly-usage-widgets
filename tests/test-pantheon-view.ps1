@@ -128,7 +128,8 @@ foreach ($width in 360, 1536, 2560) {
             Check 'narrow row dot centres on the logo dot column' ([Math]::Abs($narrowMarkCentre - $narrowDotCentre) -le 1) "$narrowMarkCentre/$narrowDotCentre"
             $nameLine = [Windows.LogicalTreeHelper]::FindLogicalNode($wrapRow.Content, 'Weekly').Parent
             Check 'the narrow header labels weekly use without shrinking the percentage' (
-                $nameLine.Children[1].Text -eq 'Weekly' -and $nameLine.Children[0].FontSize -ge 19) $nameLine.Children[1].Text
+                $nameLine.Children[1].Text -eq 'Weekly' -and $nameLine.Children[0].FontSize -ge 19 -and
+                $nameLine.Children[0].VerticalAlignment -eq 'Top' -and $nameLine.Children[1].VerticalAlignment -eq 'Top') $nameLine.Children[1].Text
             $wrapPanel = [Windows.LogicalTreeHelper]::FindLogicalNode($wrapRow.Content, 'Reset').Parent.Parent
             $textOf = { param($tb) if ($tb.Inlines.Count -gt 1) { (@($tb.Inlines | ForEach-Object { $_.Text }) -join '') } else { $tb.Text } }
             $wrapPairs = @($wrapPanel.Children | ForEach-Object { (@($_.Children | ForEach-Object { & $textOf $_ }) -join ' ') })

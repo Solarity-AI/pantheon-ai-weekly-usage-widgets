@@ -424,6 +424,42 @@ try {
     Check 'remote HTTP, embedded credentials, non-string or malformed endpoint addresses fail closed without falling back' (
         $allRejected -and -not $epBad.olympus.ok -and $null -eq $epBad.olympus.url -and
         -not $epBad.dashboard.ok -and $null -eq $epBad.dashboard.url) "$($epBad.olympus.error) | $($epBad.dashboard.error)"
+    [IO.File]::WriteAllText((Join-Path $epDir 'settings.json'), '{"olympus_url":[],"dashboard_url":{}}')
+    $epArrObj = Get-PantheonEndpoints $epDir
+    Check 'empty array or object endpoint values in settings.json fail closed instead of falling back to Solarity defaults' (
+        -not $epArrObj.olympus.ok -and $null -eq $epArrObj.olympus.url -and
+        -not $epArrObj.dashboard.ok -and $null -eq $epArrObj.dashboard.url) "$($epArrObj.olympus.url) | $($epArrObj.dashboard.url)"
+    [IO.File]::WriteAllText((Join-Path $epDir 'settings.json'), '{"olympus_url":"https://internal.example.test/api/mcp"')
+    $epCorrupt = Get-PantheonEndpoints $epDir
+    $env:PANTHEON_OLYMPUS_URL = 'https://env-override.example.test/api/mcp'
+    $epCorruptWithEnv = Get-PantheonEndpoints $epDir
+    $env:PANTHEON_OLYMPUS_URL = ''
+    Check 'corrupt settings.json fails closed for unoverridden endpoints so self-hosted tokens cannot leak to default servers' (
+        -not $epCorrupt.olympus.ok -and $null -eq $epCorrupt.olympus.url -and
+        -not $epCorrupt.dashboard.ok -and $null -eq $epCorrupt.dashboard.url -and
+        $epCorruptWithEnv.olympus.ok -and $epCorruptWithEnv.olympus.url -eq 'https://env-override.example.test/api/mcp' -and
+        -not $epCorruptWithEnv.dashboard.ok) "$($epCorrupt.olympus.error) | $($epCorruptWithEnv.olympus.url)"
+    $savedSeatsPathEnv = $env:PANTHEON_SEATS_FILE
+    try {
+        Write-PantheonCache (Join-Path $epDir 'seat-registry.json') @{ seats = @([pscustomobject]@{ id='cached'; name='Cached'; tool='claude'; collector='pc-1'; machine='Desk' }) }
+        $env:PANTHEON_SEATS_FILE = '"C:\team\seats.json"'
+        $quotedFallback = @(Get-PantheonRegistry $epDir $false)
+        $env:PANTHEON_SEATS_FILE = ''
+        $corruptSeatsFallback = @(Get-PantheonRegistry $epDir $false)
+        Check 'quoted PANTHEON_SEATS_FILE and corrupt settings.json fall back cleanly to cached seats instead of throwing or falling through' (
+            $quotedFallback.Count -eq 1 -and $quotedFallback[0].id -eq 'cached' -and
+            $corruptSeatsFallback.Count -eq 1 -and $corruptSeatsFallback[0].id -eq 'cached') "$($quotedFallback.Count)/$($corruptSeatsFallback.Count)"
+    } finally { $env:PANTHEON_SEATS_FILE = $savedSeatsPathEnv }
+    $scoreWarnBuf = New-Object IO.StringWriter; $savedErr = [Console]::Error; [Console]::SetError($scoreWarnBuf)
+    try {
+        $scoreRes = & {
+            function Get-PantheonToken($Path) { New-Object Security.SecureString }
+            function Get-PantheonDayScores($Token, $Uri) { throw 'synthetic dashboard timeout' }
+            Get-PantheonScoreState $epDir $true $now @{ ok = $true; url = 'https://scores.example.test/today'; error = '' }
+        }
+    } finally { [Console]::SetError($savedErr) }
+    Check 'Get-PantheonScoreState logs Company Dashboard failures via Write-PantheonWarn' (
+        $scoreRes.status -eq 'unavailable' -and [string]$scoreWarnBuf -match '(?m)^warn: scores ') "$($scoreRes.status) | $([string]$scoreWarnBuf)"
 } finally {
     $env:PANTHEON_OLYMPUS_URL = $savedOlyEnv
     $env:PANTHEON_DASHBOARD_URL = $savedDashEnv

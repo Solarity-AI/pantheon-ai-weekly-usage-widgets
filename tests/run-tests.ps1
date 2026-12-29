@@ -71,6 +71,11 @@ $deployJob = @($pagesJobs | Where-Object { $_ -match 'actions/deploy-pages@' })
 if ($uploadJob.Count -ne 1 -or $deployJob.Count -ne 1 -or $uploadJob[0] -eq $deployJob[0] -or $deployJob[0] -notmatch '(?m)^\s+needs:\s*\[?\s*build\b') { Write-Host 'FAIL Website workflow: deploy-pages must run in its own job that needs the build job (#398)'; $fail++ } else { Write-Host 'Website workflow OK (deploy in its own job after the build)' }
 $ciYml = [IO.File]::ReadAllText((Join-Path $root '.github\workflows\ci.yml'))
 if ($ciYml -notmatch 'AIW_PRIVATE_WORDS:\s*\$\{\{\s*secrets\.AIW_PRIVATE_WORDS\s*\}\}') { Write-Host 'FAIL CI workflow: verify.ps1 step must pass secrets.AIW_PRIVATE_WORDS so privacy-check.sh scans private names'; $fail++ } else { Write-Host 'CI privacy workflow OK (AIW_PRIVATE_WORDS forwarded)' }
+$retiredAuto = @('macos.yml', 'linux.yml' | Where-Object {
+    $wfPath = Join-Path $root ".github\workflows\$_"
+    (Test-Path -LiteralPath $wfPath) -and ([IO.File]::ReadAllText($wfPath) -match '(?m)^\s+(pull_request|push):')
+})
+if ($retiredAuto.Count -gt 0) { Write-Host "FAIL retired port workflows must not run automatically on push or pull_request (#661): $($retiredAuto -join ', ')"; $fail++ } else { Write-Host 'Retired port workflows OK (manual workflow_dispatch only)' }
 # Times on the card and in alerts are 24-hour with English day names. Culture-dependent time formats mix
 # "2:00 PM" or "Sa" into that text (QA-02), so no Windows script may use them.
 $cultureTimes = @(Get-ChildItem -Path $root -Recurse -Filter *.ps1 | Where-Object { $_.FullName -notmatch '\\(tests|dist)\\' } |

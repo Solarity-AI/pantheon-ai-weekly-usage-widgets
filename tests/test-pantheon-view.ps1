@@ -91,10 +91,18 @@ foreach ($width in 360, 1536, 2560) {
                     $script:UI.PantheonScoreHost.Children.Count -eq 1 -and
                     $script:UI.RightCol.Children.IndexOf($script:UI.PantheonScoreHost) -gt $script:UI.RightCol.Children.IndexOf($script:UI.ChartPanel) -and
                     $script:UI.HeroLines.Children[-1].Text -like 'Chart · *') $script:UI.HeroLines.Children[-1].Text
+                $days360 = $script:UI.ChartDays
+                $viewer360 = $script:UI.PantheonDetailScroll
+                $labelBottom360 = $days360.TranslatePoint([Windows.Point]::new(0, $days360.ActualHeight), $viewer360).Y
+                Check 'narrow detail fits the entire chart and weekday axis above the fold at 360 px (#572)' (
+                    $days360.Children.Count -gt 0 -and $labelBottom360 -gt 0 -and
+                    $labelBottom360 -le $viewer360.ViewportHeight + 1) "$labelBottom360 of $($viewer360.ViewportHeight) DIP"
             }
             if ($width -ge 1536) {
                 Check "a weekly pace warning matches the overview's amber at $width px" (
                     $script:UI.PaceBox.Background -eq $theme.pace.amber.bg -and $script:UI.PaceStatus.Foreground -eq $frame.amber) $script:UI.PaceStatus.Text
+                Check "wide detail PaceBox and Limits stretch to full column width without 540/650 DIP chasms at $width px (#576)" (
+                    $script:UI.PaceBox.Width -gt 600 -and $script:UI.Rows.Width -eq $script:UI.PaceBox.Width) "Pace=$($script:UI.PaceBox.Width) Rows=$($script:UI.Rows.Width)"
                 $days = $script:UI.ChartDays
                 $viewer = $script:UI.PantheonDetailScroll
                 $labelBottom = $days.TranslatePoint([Windows.Point]::new(0, $days.ActualHeight), $viewer).Y

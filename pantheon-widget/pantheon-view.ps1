@@ -471,7 +471,7 @@ function Add-PantheonScoreDetail {
     param($HostPanel, $Score, $T)
     $box = New-Object Windows.Controls.Border
     $box.CornerRadius = 8; $box.BorderThickness = '1'; $box.BorderBrush = $T.lineB; $box.Background = $T.boxBgB
-    $box.Padding = '12,8,12,10'; $box.Margin = '0,8,0,0'; $box.HorizontalAlignment = 'Left'; $box.Width = [Math]::Min(540, $script:ChartW)
+    $box.Padding = '12,8,12,10'; $box.Margin = '0,8,0,0'; $box.HorizontalAlignment = 'Left'; $box.Width = $script:ChartW
     $panel = New-Object Windows.Controls.StackPanel
     $heading = New-Object Windows.Controls.WrapPanel
     $title = New-TextBlock 'Score today' 15 $T.fgB 'SemiBold'
@@ -481,17 +481,36 @@ function Add-PantheonScoreDetail {
     if ($null -eq $Score) {
         [void]$panel.Children.Add((New-TextBlock 'Company Dashboard has no score for this seat today.' 14.7 $T.dimB))
     }
+    $twoCol = $script:ChartW -ge 540 -and @($Score.parts).Count -ge 2
+    $partsHost = if ($twoCol) {
+        $g = New-Object Windows.Controls.Primitives.UniformGrid
+        $g.Columns = 2; $g.Margin = '0,4,0,0'
+        [void]$panel.Children.Add($g)
+        $g
+    } else { $panel }
+    $partIdx = 0
     foreach ($part in $Score.parts) {
+        $cell = if ($twoCol) {
+            $sp = New-Object Windows.Controls.StackPanel
+            $sp.Margin = if ($partIdx % 2 -eq 0) { '0,4,14,2' } else { '14,4,0,2' }
+            $sp
+        } else { $partsHost }
         $line = New-Object Windows.Controls.DockPanel
-        $line.Margin = '0,6,0,0'
+        $line.Margin = if ($twoCol) { '0' } else { '0,6,0,0' }
         $lostColor = if ($null -eq $part.lost) { $T.dimB } elseif ($part.lost -ge 5) { (Get-PantheonFrame $T.name).amber } else { $T.fgB }
         $points = New-TextBlock (Format-PantheonLost $part.lost) 14.7 $lostColor 'SemiBold'
         $points.Margin = '12,0,0,0'
         [Windows.Controls.DockPanel]::SetDock($points, 'Right')
         [void]$line.Children.Add($points)
         [void]$line.Children.Add((New-TextBlock $part.label 14.7 $T.fgB 'SemiBold'))
-        [void]$panel.Children.Add($line)
-        if ($part.why) { [void]$panel.Children.Add((New-TextBlock $part.why 14 $T.dimB)) }
+        [void]$cell.Children.Add($line)
+        if ($part.why) {
+            $whyBlock = New-TextBlock $part.why 14 $T.dimB
+            if ($twoCol) { $whyBlock.TextWrapping = 'Wrap' }
+            [void]$cell.Children.Add($whyBlock)
+        }
+        if ($twoCol) { [void]$partsHost.Children.Add($cell) }
+        $partIdx++
     }
     $box.Child = $panel
     [void]$HostPanel.Children.Add($box)
@@ -942,20 +961,26 @@ function Show-PantheonDetail {
     if ($narrow) { $ui.PantheonHeader.Margin = '0,4,0,4' }
     $ui.PantheonDetailScroll.VerticalScrollBarVisibility = 'Auto'
     $ui.PaceGrid.Visibility = if ($narrow) { 'Collapsed' } else { 'Visible' }
-    $ui.ChartLegend.Margin = if ($narrow) { '0,23,0,0' } else { '0' }
-    $ui.ChartPanel.Margin = if ($narrow) { '0,0,0,16' } else { '0,16,0,0' }
+    $ui.RightCol.Margin = '0,4,0,0'
+    $ui.ChartLegend.Margin = if ($narrow) { '0,19,0,0' } else { '0' }
+    $ui.ChartPanel.Margin = if ($narrow) { '0,0,0,10' } else { '0,16,0,0' }
+    $ui.ChartReset.Margin = if ($narrow) { '0,4,0,0' } else { '0,8,0,0' }
+    $ui.Divider.Margin = if ($narrow) { '0,8,0,0' } else { '0,14,0,0' }
     $ui.ChartLegend.HorizontalAlignment = if ($narrow) { 'Left' } else { 'Right' }
-    # The card spans the monitor. Its centered reading area limits the distance between a label and its value.
-    $innerWidth = [Math]::Min($ui.Card.Child.MaxWidth, $script:CardLayout.width - 46)
-    $script:ChartW = if ($script:CardLayout.columns -eq 2) { [Math]::Floor(($innerWidth - 28) / 2) }
-        elseif ($narrow) { $innerWidth - 12 } else { $innerWidth }
+    $scale = if ($script:PantheonScale -gt 0) { [double]$script:PantheonScale } else { 1.0 }
+    $padW = if ($narrow) { 35.0 } else { 43.0 }
+    $padH = if ($narrow) { 29.0 } else { 43.0 }
+    $innerWidth = [Math]::Floor([Math]::Min($ui.Card.Child.MaxWidth, ($script:CardLayout.width - $padW) / $scale))
+    $innerHeight = [Math]::Floor(($script:CardLayout.height - $padH) / $scale)
+    $script:ChartW = if ($script:CardLayout.columns -eq 2) { [Math]::Floor(($innerWidth - 28 - 14) / 2) }
+        elseif ($narrow) { $innerWidth - 10 } else { $innerWidth }
     $ui.ChartReset.Width = $script:ChartW
-    # A full line fits the reset and daily trend beside each other on the wide card.
+    # Let both columns fill their full column width so Score, PaceBox, Limits, and Chart share crisp 28-DIP gutters (#576, #572).
     $ui.Rows.Columns = 1
-    $ui.Rows.MaxWidth = 650; $ui.Rows.HorizontalAlignment = 'Left'
-    $ui.Rows.Width = [Math]::Min(650, $script:ChartW)
-    $ui.PaceBox.MaxWidth = 540; $ui.PaceBox.HorizontalAlignment = 'Left'
-    $ui.PaceBox.Width = [Math]::Min(540, $script:ChartW)
+    $ui.Rows.MaxWidth = [double]::PositiveInfinity; $ui.Rows.HorizontalAlignment = 'Left'
+    $ui.Rows.Width = $script:ChartW
+    $ui.PaceBox.MaxWidth = [double]::PositiveInfinity; $ui.PaceBox.HorizontalAlignment = 'Left'
+    $ui.PaceBox.Width = $script:ChartW
     $ui.Chart.Width = $script:ChartW - 2; $ui.ChartDays.Width = $script:ChartW
     $chartIndex = if ($narrow) { 0 } else { 2 }
     if ($ui.RightCol.Children.IndexOf($ui.ChartPanel) -ne $chartIndex) {
@@ -989,15 +1014,15 @@ function Show-PantheonDetail {
         if ($isFableHero) { 'last weekly reading · Fable' } else { 'last weekly reading' }
     } else { 'No weekly reading' }
     $ui.HeroVerdict.Visibility = 'Collapsed'
-    [void]$ui.HeroLines.Children.Add((New-TextBlock $Seat.machine 17 $T.fgB 'SemiBold'))
+    [void]$ui.HeroLines.Children.Add((New-TextBlock $Seat.machine $(if ($narrow) { 16 } else { 17 }) $T.fgB 'SemiBold'))
     $stamp = if ($null -ne $Seat.lastRead) { 'Last read ' + (Format-PantheonAge $Seat.lastRead $Now) + ' · ' + (Format-PantheonTime $Seat.lastRead 'ddd HH:mm') } else { 'No reading yet' }
-    [void]$ui.HeroLines.Children.Add((New-TextBlock $stamp 15 $T.dimB))
+    [void]$ui.HeroLines.Children.Add((New-TextBlock $stamp $(if ($narrow) { 14.5 } else { 15 }) $T.dimB))
     if (-not $Fresh) {
         $causeText = if ($Seat.PSObject.Properties['staleCause'] -and $Seat.staleCause) { [string]$Seat.staleCause } else { 'No current reading from collector' }
         $staleBlock = New-TextBlock $causeText 14.7 (Get-PantheonFrame $T.name).amber 'SemiBold'
         $staleBlock.Name = 'StaleCause'
         $staleBlock.TextWrapping = 'Wrap'
-        $staleBlock.MaxWidth = [Math]::Min(540, $script:ChartW)
+        $staleBlock.MaxWidth = $script:ChartW
         $staleBlock.Margin = '0,4,0,2'
         [void]$ui.HeroLines.Children.Add($staleBlock)
     }
@@ -1022,16 +1047,17 @@ function Show-PantheonDetail {
     }
     $forecast = Get-PantheonForecast $Seat $Fresh (ConvertTo-Unix $Now)
     $caption = New-TextBlock 'If recent use continues · Central time' 16 $T.fgB 'SemiBold'
-    $caption.Margin = '0,8,0,2'
+    $caption.Margin = if ($narrow) { '0,5,0,1' } else { '0,8,0,2' }
     [void]$ui.HeroLines.Children.Add($caption)
     $detail = New-TextBlock $forecast.detail 16 $T.fgB
     $detail.Name = 'ForecastDetail'; $detail.Margin = '0,0,0,2'
+    if ($narrow) { $detail.HorizontalAlignment = 'Left'; $detail.MaxWidth = [Math]::Min(250, $script:ChartW) }
     [void]$ui.HeroLines.Children.Add($detail)
     $rrParts = Get-PantheonRedeemableResetParts $Seat.redeemableResets
-    $rrColW = [Math]::Min(540, $script:ChartW)
+    $rrColW = $script:ChartW
     $rrPanel = New-Object Windows.Controls.StackPanel
     $rrPanel.HorizontalAlignment = 'Left'; $rrPanel.MaxWidth = $rrColW
-    $rrPanel.Margin = if ($narrow) { '0,4,0,10' } else { '0,2,0,4' }
+    $rrPanel.Margin = if ($narrow) { '0,3,0,4' } else { '0,2,0,4' }
     $rrHead = New-TextBlock '' 14.7 $T.fgB
     $rrHead.TextWrapping = 'Wrap'; $rrHead.MaxWidth = $rrColW
     $rrLabelRun = New-Object Windows.Documents.Run 'Redeemable reset: '
@@ -1040,7 +1066,7 @@ function Show-PantheonDetail {
     if ($rrParts.available) { $rrValRun.Foreground = (Get-PantheonFrame $T.name).green; $rrValRun.FontWeight = 'Bold' }
     [void]$rrHead.Inlines.Add($rrLabelRun); [void]$rrHead.Inlines.Add($rrValRun)
     [void]$rrPanel.Children.Add($rrHead)
-    $resetDetail = New-TextBlock $rrParts.source 13.5 $T.dimB
+    $resetDetail = New-TextBlock $rrParts.source 14 $T.dimB
     $resetDetail.Name = 'RedeemableResetDetail'; $resetDetail.MaxWidth = $rrColW; $resetDetail.Margin = '0,1,0,0'
     [void]$rrPanel.Children.Add($resetDetail)
     if (-not $unsupportedPair) { [void]$ui.HeroLines.Children.Add($rrPanel) }
@@ -1131,11 +1157,21 @@ function Show-PantheonDetail {
         }
     }
     $script:ChartInput = @{ window = $weekly; samples = $samples; pace = $pace; now = $Now; theme = $T; brush = $T[$ring + 'RingB']; level = $ring }
-    $script:ChartH = if ($narrow) { 166 } elseif ($script:CardLayout.columns -eq 2) {
-        # Leave room for the card header and both Claude weekly limit rows (all models + Fable) without scrolling.
-        $plotHeight = [Math]::Floor(($script:CardLayout.height - 430) * 0.56)
-        [Math]::Max($script:CardLayout.chart_min_height, [Math]::Min(640, $plotHeight))
-    } else { $script:CardLayout.chart_height }
+    $chromeH = if ($narrow) { 96.0 } else { 132.0 }
+    $availH = $innerHeight - $chromeH
+    if ($narrow) {
+        $ui.LeftCol.Measure([Windows.Size]::new($script:ChartW, [double]::PositiveInfinity))
+        $leftH = $ui.LeftCol.DesiredSize.Height
+        # Fit the full chart and weekday labels above the fold on 360 px (#572).
+        $script:ChartH = [Math]::Max(105, [Math]::Min(166, [Math]::Floor($availH - $leftH - 108)))
+    } elseif ($script:CardLayout.columns -eq 2) {
+        $ui.LimitsHeader.Measure([Windows.Size]::new($script:ChartW, [double]::PositiveInfinity))
+        $ui.Rows.Measure([Windows.Size]::new($script:ChartW, [double]::PositiveInfinity))
+        $limitsH = $ui.LimitsHeader.DesiredSize.Height + $ui.Rows.DesiredSize.Height
+        # Fill the right column cleanly while leaving 24 DIP below ChartDays so the weekday axis stays visible without scrolling.
+        $plotHeight = [Math]::Floor($availH - $limitsH - 134)
+        $script:ChartH = [Math]::Max($script:CardLayout.chart_min_height, [Math]::Min(540, $plotHeight))
+    } else { $script:ChartH = $script:CardLayout.chart_height }
     $ui.Chart.Height = $script:ChartH
     Update-Chart (Get-ChartGeometry $weekly $samples $pace $Now ($script:ChartW - 2) $script:ChartH) $T $T[$ring + 'RingB'] $ring
 }
@@ -1226,7 +1262,7 @@ function Update-PantheonView {
     $ui.CardTitle.FontWeight = 'Bold'
     # The seat chip ends where the rows' rules end, its text in the brighter muted tone.
     $ui.PlanBadge.Margin = '0'; $ui.PlanText.Foreground = $frame.sub
-    $ui.Divider.Background = $frame.rule; $ui.Divider.Visibility = 'Visible'
+    $ui.Divider.Background = $frame.rule; $ui.Divider.Margin = '0,14,0,0'; $ui.Divider.Visibility = 'Visible'
     $ui.FooterText.FontSize = 15; $ui.FooterText.Foreground = $frame.sub; $ui.FooterText.Margin = '0,9,0,0'
     $header = $ui.PantheonHeader
     $header.Margin = '0,12,0,12'
@@ -1249,12 +1285,14 @@ function Update-PantheonView {
             $ui.FooterText.Text = 'Readings from Olympus · ' + [char]0x2248 + ' source reports whole percent'
         }
     }
-    # The seat detail keeps a centred reading area of at most 1,600 DIP; the overview fills the card's width, its
-    # title, rows and footer sharing 1 left and 1 right edge.
-    $ui.Card.Child.MaxWidth = if ($selected -or $needsToken) { 1600 } else { [double]::PositiveInfinity }
-    # The overview grows with the card's height (Get-PantheonScale); the seat detail and token setup keep 1x.
+    # Both overview and seat detail fill the card's width so title, columns, and footer share 1 left and right edge (#576, #572).
+    $ui.Card.Child.MaxWidth = if ($needsToken) { 1600 } else { [double]::PositiveInfinity }
+    # Overview scales with card height; large-screen detail (2560+) scales proportionally so text stays crisp without empty side margins.
     $overview = -not $selected -and -not $needsToken -and $script:CardLayout.width -ge 760
-    Set-PantheonScale $(if ($overview) { Get-PantheonScale $script:CardLayout.height $rows.Count } else { 1.0 })
+    $detailScale = if ($selected -and $script:CardLayout.width -ge 1800 -and $script:CardLayout.height -ge 1000) {
+        [Math]::Min(1.45, [Math]::Max(1.0, ($script:CardLayout.height - 32) / 860.0))
+    } else { 1.0 }
+    Set-PantheonScale $(if ($overview) { Get-PantheonScale $script:CardLayout.height $rows.Count } elseif ($selected) { $detailScale } else { 1.0 })
     $ui.Card.Width = if ($needsToken) { [Math]::Min(530, $script:CardLayout.width) } else { $script:CardLayout.width }
     $ui.Card.Height = if ($needsToken) { [double]::NaN } else { $script:CardLayout.height }
     if ($selected) {

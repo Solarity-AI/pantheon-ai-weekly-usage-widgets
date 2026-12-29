@@ -39,7 +39,7 @@ function Format-PantheonTime {
 # Work from the reading's time, so a timer redraw cannot move the deadline. Compare instants before rounding:
 # reaching the limit exactly at reset lasts the week. Localize only the clock, never the elapsed hours.
 function Get-PantheonRunout {
-    param($Used, $Rate, $Reset, [long]$Read, [long]$NowUnix, [bool]$Partial)
+    param($Used, $Rate, $Reset, [long]$Read, [long]$NowUnix, [bool]$Partial, [TimeZoneInfo]$Zone = $null)
     $result = @{ runsOut='—'; beforeReset='—'; warning=$false }
     if ($null -eq $Used -or ($null -ne $Reset -and $Reset -le $NowUnix)) { return $result }
     if ($Used -ge 100) {
@@ -55,9 +55,9 @@ function Get-PantheonRunout {
         return $result
     }
     $end = $Read + (100.0 - $Used) * 3600.0 / $Rate
-    $central = [TimeZoneInfo]::FindSystemTimeZoneById('Central Standard Time')
-    $today = [TimeZoneInfo]::ConvertTime([DateTimeOffset]::FromUnixTimeSeconds($NowUnix), $central)
-    $when = [TimeZoneInfo]::ConvertTime([DateTimeOffset]::FromUnixTimeSeconds([long][Math]::Floor($end)), $central)
+    $tz = if ($null -ne $Zone) { $Zone } else { [TimeZoneInfo]::Local }
+    $today = [TimeZoneInfo]::ConvertTime([DateTimeOffset]::FromUnixTimeSeconds($NowUnix), $tz)
+    $when = [TimeZoneInfo]::ConvertTime([DateTimeOffset]::FromUnixTimeSeconds([long][Math]::Floor($end)), $tz)
     $format = if ($when.Date -eq $today.Date) { 'HH:mm' } else { 'ddd HH:mm' }
     $result.runsOut = $mark + $when.ToString($format, [Globalization.CultureInfo]::InvariantCulture)
     $hours = [Math]::Floor(($Reset - $end) / 3600.0)
@@ -83,14 +83,14 @@ function Format-PantheonForecastLine {
 }
 
 function Get-PantheonForecast {
-    param($Seat, [bool]$Fresh, [long]$NowUnix)
+    param($Seat, [bool]$Fresh, [long]$NowUnix, [TimeZoneInfo]$Zone = $null)
     $current = $Fresh -and $null -ne $Seat.weekly -and ($null -eq $Seat.reset -or $Seat.reset -gt $NowUnix)
     $used = if ($current) { $Seat.weekly }
     $short = if ($current) { $Seat.pace2h }
     $daily = if ($current) { $Seat.pace24h }
     $partial = $current -and $Seat.pace2hPartial
-    $forecast = Get-PantheonRunout $used $short $Seat.reset $Seat.lastRead $NowUnix $partial
-    $comparison = Get-PantheonRunout $used $daily $Seat.reset $Seat.lastRead $NowUnix $false
+    $forecast = Get-PantheonRunout $used $short $Seat.reset $Seat.lastRead $NowUnix $partial $Zone
+    $comparison = Get-PantheonRunout $used $daily $Seat.reset $Seat.lastRead $NowUnix $false $Zone
     $wholeNote = if ($current -and $Seat.weeklyWhole -and (Test-QuotaPercentDecimal $used)) { ([string][char]0x2248) + ' ' + $script:PantheonWholeTip }
     $missing = if (-not $Fresh -and $Seat.lastRead) { 'Stale' } elseif (-not $current -or $null -eq $Seat.reset) { 'Waiting' } else { 'No history' }
     $staleCause = if (-not $Fresh -and $Seat.PSObject.Properties['staleCause'] -and $Seat.staleCause) { [string]$Seat.staleCause } else { '' }
@@ -1093,7 +1093,8 @@ function Show-PantheonDetail {
         }
     }
     $forecast = Get-PantheonForecast $Seat $Fresh (ConvertTo-Unix $Now)
-    $caption = New-TextBlock 'If recent use continues · Central time' 16 $T.fgB 'SemiBold'
+    $caption = New-TextBlock 'If recent use continues · local time' 16 $T.fgB 'SemiBold'
+    $caption.Name = 'ForecastCaption'
     $caption.Margin = if ($narrow) { '0,4,0,1' } else { '0,6,0,2' }
     [void]$ui.HeroLines.Children.Add($caption)
     $detail = New-TextBlock $forecast.detail 16 $T.fgB

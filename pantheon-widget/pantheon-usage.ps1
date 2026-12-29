@@ -225,7 +225,41 @@ function Write-PantheonWarn([string]$Where, $ErrorRecord) {
     try { [Console]::Error.WriteLine("warn: $Where $why") } catch { $null = $_ }
 }
 
-function Get-PantheonReadings([Security.SecureString]$Token) {
+$script:DefaultOlympusUrl = 'https://olympus-pantheon.up.railway.app/api/mcp'
+$script:DefaultDashboardUrl = 'https://dashboard.solarityai.com/api/scores/today'
+
+# Validates a configured endpoint address. Empty/omitted uses the default; a non-empty invalid or non-HTTPS remote
+# address fails closed so a misconfiguration never sends a Bearer token over plaintext HTTP or to the wrong host.
+function Resolve-PantheonEndpointUrl([string]$Value, [string]$Default, [string]$Label) {
+    if ([string]::IsNullOrWhiteSpace($Value)) { return @{ ok = $true; url = $Default; error = '' } }
+    $raw = $Value.Trim()
+    $uri = $null
+    if ($raw -match '[\r\n\t\s]' -or -not [Uri]::TryCreate($raw, [UriKind]::Absolute, [ref]$uri) -or
+            -not [string]::IsNullOrEmpty($uri.UserInfo) -or [string]::IsNullOrWhiteSpace($uri.Host)) {
+        return @{ ok = $false; url = $null; error = "Invalid $Label address. Use an https:// URL (or http://localhost)." }
+    }
+    $scheme = $uri.Scheme.ToLowerInvariant()
+    if ($scheme -ne 'https' -and -not ($scheme -eq 'http' -and $uri.IsLoopback)) {
+        return @{ ok = $false; url = $null; error = "Invalid $Label address. Use an https:// URL (or http://localhost)." }
+    }
+    return @{ ok = $true; url = $uri.AbsoluteUri; error = '' }
+}
+
+function Get-PantheonEndpoints([string]$Folder) {
+    $settings = if ($Folder) { Read-PantheonCache (Join-Path $Folder 'settings.json') } else { $null }
+    $rawOlympus = if (-not [string]::IsNullOrWhiteSpace($env:PANTHEON_OLYMPUS_URL)) { $env:PANTHEON_OLYMPUS_URL }
+        elseif ($settings -and $settings.PSObject.Properties['olympus_url'] -and $null -ne $settings.olympus_url) { [string]$settings.olympus_url }
+        else { '' }
+    $rawDashboard = if (-not [string]::IsNullOrWhiteSpace($env:PANTHEON_DASHBOARD_URL)) { $env:PANTHEON_DASHBOARD_URL }
+        elseif ($settings -and $settings.PSObject.Properties['dashboard_url'] -and $null -ne $settings.dashboard_url) { [string]$settings.dashboard_url }
+        else { '' }
+    return @{
+        olympus = Resolve-PantheonEndpointUrl $rawOlympus $script:DefaultOlympusUrl 'olympus_url'
+        dashboard = Resolve-PantheonEndpointUrl $rawDashboard $script:DefaultDashboardUrl 'dashboard_url'
+    }
+}
+
+function Get-PantheonReadings([Security.SecureString]$Token, [string]$Uri = $script:DefaultOlympusUrl) {
     $request = @{ jsonrpc='2.0'; id=1; method='tools/call'; params=@{
         name='olympus_ai_usage'; arguments=@{crossDomain=$true}
     }} | ConvertTo-Json -Depth 5 -Compress
@@ -233,7 +267,7 @@ function Get-PantheonReadings([Security.SecureString]$Token) {
     try {
         $headers = @{ Authorization = 'Bearer ' + [Runtime.InteropServices.Marshal]::PtrToStringBSTR($ptr)
             Accept = 'application/json, text/event-stream' }
-        $reply = Invoke-RestMethod -Method Post -Uri 'https://olympus-pantheon.up.railway.app/api/mcp' -Headers $headers -Body $request -ContentType 'application/json' -MaximumRedirection 0 -TimeoutSec 12 -ErrorAction Stop
+        $reply = Invoke-RestMethod -Method Post -Uri $Uri -Headers $headers -Body $request -ContentType 'application/json' -MaximumRedirection 0 -TimeoutSec 12 -ErrorAction Stop
     } finally { [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($ptr) }
     if ($reply.error -or $reply.result.isError -or $reply.result.structuredContent.quotas.readings -isnot [array]) {
         throw 'Olympus could not return quota readings.'
@@ -617,16 +651,16 @@ function ConvertFrom-PantheonDayScore($Seat) {
         weakestWhy=$weakest.why; computedAt=[string]$Seat.computedAt; parts=$parts }
 }
 
-function Get-PantheonDayScores([Security.SecureString]$Token) {
+function Get-PantheonDayScores([Security.SecureString]$Token, [string]$Uri = $script:DefaultDashboardUrl) {
     $ptr = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($Token)
     try {
         $headers = @{ Authorization = 'Bearer ' + [Runtime.InteropServices.Marshal]::PtrToStringBSTR($ptr); Accept = 'application/json' }
-        return (Invoke-RestMethod -Method Get -Uri 'https://dashboard.solarityai.com/api/scores/today' -Headers $headers -MaximumRedirection 0 -TimeoutSec 8 -ErrorAction Stop)
+        return (Invoke-RestMethod -Method Get -Uri $Uri -Headers $headers -MaximumRedirection 0 -TimeoutSec 8 -ErrorAction Stop)
     } finally { [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($ptr) }
 }
 
 # A score problem only sets scoresStatus: the weekly rows and status never depend on it.
-function Get-PantheonScoreState($Folder, [bool]$Refresh, [long]$Now) {
+function Get-PantheonScoreState($Folder, [bool]$Refresh, [long]$Now, $Endpoint = $null) {
     $result = @{ status='ok'; message=''; byId=@{} }
     $token = Get-PantheonToken -Kind scores
     if ($null -eq $token) {
@@ -634,17 +668,24 @@ function Get-PantheonScoreState($Folder, [bool]$Refresh, [long]$Now) {
         $result.message = 'Add the Company Dashboard score token to see each seat''s score for today.'
         return $result
     }
+    if ($null -eq $Endpoint) { $Endpoint = (Get-PantheonEndpoints $Folder).dashboard }
+    if (-not $Endpoint.ok) {
+        $result.status = 'unavailable'
+        $result.message = $Endpoint.error
+        return $result
+    }
     $today = Get-PantheonChicagoDay $Now
     $file = Join-Path $Folder 'day-scores.json'
     $cached = Read-PantheonCache $file
-    $cacheToday = $cached -and [string]$cached.day -eq $today -and $cached.seats -is [array]
+    $sameSource = ($cached -and (-not $cached.PSObject.Properties['sourceUrl'] -or [string]$cached.sourceUrl -eq $Endpoint.url))
+    $cacheToday = $sameSource -and [string]$cached.day -eq $today -and $cached.seats -is [array]
     $reply = $null
     if ($cacheToday -and -not $Refresh -and [IO.File]::GetLastWriteTimeUtc($file) -gt [DateTime]::UtcNow.AddMinutes(-5)) { $reply = $cached }
     else {
         try {
-            $live = Get-PantheonDayScores $token
+            $live = Get-PantheonDayScores $token $Endpoint.url
             if ([string]$live.day -ne $today -or $live.seats -isnot [array]) { throw 'Score reply is not for today.' }
-            $reply = [pscustomobject]@{ day=$today; seats=$live.seats }
+            $reply = [pscustomobject]@{ day=$today; sourceUrl=$Endpoint.url; seats=$live.seats }
             Write-PantheonCache $file $reply
         } catch {
             if (Test-PantheonRefused $_) {
@@ -683,22 +724,29 @@ function Get-PantheonSnapshot([bool]$Refresh) {
         $state.status = 'error'; $state.message = 'Seat registry unavailable. Sign in to GitHub CLI with access to Company Dashboard, or set PANTHEON_REGISTRY_DIR to its local checkout.'
         return $state
     }
+    $endpoints = Get-PantheonEndpoints $folder
     $file = Join-Path $folder 'seat-readings.json'
     $previous = Read-PantheonCache $file
-    try { $readings = @(Get-PantheonReadings $token) }
-    catch {
-        Write-PantheonWarn 'olympus' $_
-        if (Test-PantheonRefused $_) {
-            $state.status = 'unauthorized'; $state.message = 'Olympus refused the token. Add a current read-only token with olympus.read access.'
-        } else {
-            $state.status = 'error'; $state.message = 'Olympus readings unavailable. Check the connection, then refresh.'
-        }
+    if (-not $endpoints.olympus.ok) {
+        $state.status = 'error'
+        $state.message = $endpoints.olympus.error
         $readings = @()
+    } else {
+        try { $readings = @(Get-PantheonReadings $token $endpoints.olympus.url) }
+        catch {
+            Write-PantheonWarn 'olympus' $_
+            if (Test-PantheonRefused $_) {
+                $state.status = 'unauthorized'; $state.message = 'Olympus refused the token. Add a current read-only token with olympus.read access.'
+            } else {
+                $state.status = 'error'; $state.message = 'Olympus readings unavailable. Check the connection, then refresh.'
+            }
+            $readings = @()
+        }
     }
     $now = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
     $state.seats = @(Get-PantheonRows $seats $readings $previous.seats $now ($state.status -ne 'ok'))
     if ($state.status -eq 'ok') { Write-PantheonCache $file @{ seats=$state.seats } }
-    try { $scores = Get-PantheonScoreState $folder $Refresh $now }
+    try { $scores = Get-PantheonScoreState $folder $Refresh $now $endpoints.dashboard }
     catch { Write-PantheonWarn 'scores' $_; $scores = @{ status='unavailable'; message='Scores for today are unavailable right now.'; byId=@{} } }
     $state.scoresStatus = $scores.status
     $state.scoresMessage = $scores.message

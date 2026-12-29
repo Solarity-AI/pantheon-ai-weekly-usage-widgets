@@ -4,6 +4,8 @@ Each release is listed here, newest first. The version is `$script:Version` in `
 
 ## Unreleased
 
+**Added (Windows):** `olympus_url` and `dashboard_url` in `settings.json` (or `PANTHEON_OLYMPUS_URL` / `PANTHEON_DASHBOARD_URL`) let any team point Pantheon at its own HTTPS usage service and score dashboard, failing closed without sending tokens on invalid or non-HTTPS remote addresses.
+
 **Fixed (Windows):** running `uninstall.ps1` from an app-sandboxed terminal no longer crashes with a file-in-use error while reading its Task Scheduler transcript log.
 
 **Fixed (Windows):** Pantheon cards no longer clip their drop shadow into grey square corner wedges on light or dark themes, the 360 px overview fades smoothly into a footer divider with aligned row dots and top-aligned `Weekly` labels, wide overview rows have cleaner bottom clearance, and nearly-full (`99.72%`) detail limit chips render warm orange instead of red.

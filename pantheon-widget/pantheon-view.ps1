@@ -826,7 +826,7 @@ function Add-PantheonRow {
         [void]$identity.Children.Add($account)
         [void]$identity.Children.Add($sub)
         $who = New-Object Windows.Controls.DockPanel
-        $who.Name = 'Who'; $who.Margin = if ($subscriptionLine) { '0,2,0,0' } else { '0,1,0,3' }
+        $who.Name = 'Who'
         [void]$who.Children.Add($dot); [void]$who.Children.Add($identity)
         $body = New-PantheonGrid
         Add-PantheonCell $body $who 0

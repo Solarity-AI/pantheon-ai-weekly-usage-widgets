@@ -3,6 +3,9 @@
 # Emits one JSON snapshot. Quotas come only from Olympus, and the registry from Company Dashboard.
 param([switch]$Force)
 
+# Windows PowerShell 5.1 defaults to TLS 1.0 unless TLS 1.2 is opted in before HTTPS calls.
+try { [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12 } catch { $null = $_ }
+
 . (Join-Path $PSScriptRoot 'pantheon-credentials.ps1')
 
 function ConvertTo-PantheonTimestamp($Value) {
@@ -10,6 +13,8 @@ function ConvertTo-PantheonTimestamp($Value) {
     $date = [DateTimeOffset]::MinValue
     if ([DateTimeOffset]::TryParse([string]$Value, [Globalization.CultureInfo]::InvariantCulture,
             [Globalization.DateTimeStyles]::AssumeUniversal, [ref]$date)) { return $date.ToUnixTimeSeconds() }
+    # Windows PowerShell 5.1 writes an empty function result as {} inside an object.
+    return $null
 }
 
 function Get-PantheonPercent($Value) {
@@ -235,6 +240,7 @@ function Read-PantheonCache($Path) {
     if ([IO.File]::Exists($Path)) {
         try { return (ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($Path))) } catch { return $null }
     }
+    return $null
 }
 
 function Read-PantheonJsonValue($Path) {
@@ -575,8 +581,8 @@ function Get-PantheonPoolReading($Readings, $Pool, $Now) {
         }
         $weekOk = ($null -ne $weekly -and -not $week.resetPassed -and ($null -eq $reset -or $reset -gt $Now))
         if (-not $weekOk -and $null -eq $fable) { continue }
-        $best = @{ observed=$observed; weekly=$(if ($weekOk) { $weekly }); reset=$(if ($weekOk) { $reset }); reading=$reading
-            week=$(if ($weekOk) { $week }); fable=$fable
+        $best = @{ observed=$observed; weekly=$(if ($weekOk) { $weekly } else { $null }); reset=$(if ($weekOk) { $reset } else { $null }); reading=$reading
+            week=$(if ($weekOk) { $week } else { $null }); fable=$fable
             session=($windows | Where-Object kind -eq 'session' | Select-Object -First 1) }
     }
     return $best
@@ -732,7 +738,7 @@ function Get-PantheonRows($Seats, $Readings, $Previous, [long]$Now, [bool]$Unava
             $subscription = if ($seat.tool -eq 'grok') {
                 if ($useLive) { ConvertFrom-PantheonSubscription $best.reading.subscription }
                 else { ConvertFrom-PantheonSubscription $old.subscription }
-            }
+            } else { $null }
             $staleCause = $null
             if ($stale) {
                 $staleCause = Get-PantheonStaleCause $bySeat[$seat.id] $best
@@ -765,22 +771,22 @@ function Test-PantheonNumber($Value) {
     return ($null -ne $Value -and $Value -isnot [bool] -and $Value -isnot [string] -and $Value -is [ValueType])
 }
 
-# Returns one checked score, or nothing when any field is malformed. Points lost follow the dashboard:
+# Returns one checked score, or $null when any field is malformed. Points lost follow the dashboard:
 # each part's nominal weight is spread over the parts that had data.
 function ConvertFrom-PantheonDayScore($Seat) {
-    if ([string]$Seat.id -notmatch '^[a-z0-9]+(-[a-z0-9]+)*$' -or $Seat.parts -isnot [array]) { return }
+    if ([string]$Seat.id -notmatch '^[a-z0-9]+(-[a-z0-9]+)*$' -or $Seat.parts -isnot [array]) { return $null }
     $score = $Seat.score
     if ($null -ne $score) {
-        if (-not (Test-PantheonNumber $score) -or $score -lt 0 -or $score -gt 100 -or $score -ne [Math]::Round($score)) { return }
+        if (-not (Test-PantheonNumber $score) -or $score -lt 0 -or $score -gt 100 -or $score -ne [Math]::Round($score)) { return $null }
         $score = [int]$score
     }
     $band = [string]$Seat.band
-    if ($band -notin 'green','amber','red','unknown' -or (($null -eq $score) -ne ($band -eq 'unknown'))) { return }
+    if ($band -notin 'green','amber','red','unknown' -or (($null -eq $score) -ne ($band -eq 'unknown'))) { return $null }
     $observed = 0.0
     foreach ($part in $Seat.parts) {
-        if (-not $part.key -or -not $part.label -or -not (Test-PantheonNumber $part.weight) -or $part.weight -le 0) { return }
+        if (-not $part.key -or -not $part.label -or -not (Test-PantheonNumber $part.weight) -or $part.weight -le 0) { return $null }
         if ($null -ne $part.share) {
-            if (-not (Test-PantheonNumber $part.share) -or $part.share -lt 0 -or $part.share -gt 1) { return }
+            if (-not (Test-PantheonNumber $part.share) -or $part.share -lt 0 -or $part.share -gt 1) { return $null }
             $observed += [double]$part.weight
         }
     }
@@ -790,8 +796,8 @@ function ConvertFrom-PantheonDayScore($Seat) {
         [pscustomobject]@{ key=[string]$part.key; label=[string]$part.label; weight=[double]$part.weight; lost=$lost; why=$why }
     })
     $weakest = $parts | Where-Object key -eq ([string]$Seat.weakest) | Select-Object -First 1
-    [pscustomobject]@{ id=[string]$Seat.id; score=$score; band=$band; weakest=$weakest.key
-        weakestWhy=$weakest.why; computedAt=[string]$Seat.computedAt; parts=$parts }
+    [pscustomobject]@{ id=[string]$Seat.id; score=$score; band=$band; weakest=$(if ($weakest) { $weakest.key } else { $null })
+        weakestWhy=$(if ($weakest) { $weakest.why } else { $null }); computedAt=[string]$Seat.computedAt; parts=$parts }
 }
 
 function Get-PantheonDayScores([Security.SecureString]$Token, [string]$Uri = $script:DefaultDashboardUrl) {

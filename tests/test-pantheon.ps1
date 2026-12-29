@@ -428,6 +428,33 @@ try {
     $env:PANTHEON_OLYMPUS_URL = $savedOlyEnv
     $env:PANTHEON_DASHBOARD_URL = $savedDashEnv
 }
+$tlsEnabled = (([Net.ServicePointManager]::SecurityProtocol -band [Net.SecurityProtocolType]::Tls12) -eq [Net.SecurityProtocolType]::Tls12)
+Check 'collector opts into TLS 1.2 before calling Olympus or Company Dashboard' $tlsEnabled ([Net.ServicePointManager]::SecurityProtocol)
+$tsWrap = [pscustomobject]@{ bad = (ConvertTo-PantheonTimestamp 'not-a-time'); empty = (ConvertTo-PantheonTimestamp '') }
+$nullWireReading = Reading 'station-a' 'claude' 30 @(
+    [pscustomobject]@{name='Week';kind='weekly';usedPercent=12;resetsAt='not-a-time'},
+    [pscustomobject]@{name='Session';kind='session';usedPercent=4;resetsAt=''}
+) $null
+$nullWireReading | Add-Member -NotePropertyName redeemableResets -NotePropertyValue ([pscustomobject]@{
+    status='available'; count=1; expiresAt='not-a-time'; source='src'
+})
+$nullWireRow = @(Get-PantheonRows $seats @($nullWireReading) @() $now $false | Where-Object id -eq 'alpha')[0]
+$nullWireJson = (ConvertTo-Json -InputObject $nullWireRow -Depth 9 -Compress) | ConvertFrom-Json
+$nullScore = ConvertFrom-PantheonDayScore ([pscustomobject]@{id='alpha';score=72;band='amber';weakest='missing';computedAt='x';parts=@([pscustomobject]@{key='k';label='L';weight=1;share=1;why='ok'})})
+$badScoreWrap = [pscustomobject]@{ s = (ConvertFrom-PantheonDayScore ([pscustomobject]@{id='INVALID';parts=@()})) }
+Check 'missing timestamps, non-Grok subscriptions and day scores emit real JSON null instead of empty objects' (
+    $tsWrap.PSObject.Properties['bad'].TypeNameOfValue -eq 'System.Object' -and
+    $tsWrap.PSObject.Properties['empty'].TypeNameOfValue -eq 'System.Object' -and
+    $nullWireRow.PSObject.Properties['subscription'].TypeNameOfValue -eq 'System.Object' -and
+    $nullWireRow.PSObject.Properties['reset'].TypeNameOfValue -eq 'System.Object' -and
+    $nullWireRow.weeklyAll.PSObject.Properties['reset'].TypeNameOfValue -eq 'System.Object' -and
+    $nullWireRow.PSObject.Properties['sessionReset'].TypeNameOfValue -eq 'System.Object' -and
+    $nullWireRow.redeemableResets.PSObject.Properties['expiresAt'].TypeNameOfValue -eq 'System.Object' -and
+    $badScoreWrap.PSObject.Properties['s'].TypeNameOfValue -eq 'System.Object' -and
+    $nullScore.PSObject.Properties['weakest'].TypeNameOfValue -eq 'System.Object' -and
+    $null -eq $nullWireJson.subscription -and $null -eq $nullWireJson.reset -and
+    $null -eq $nullWireJson.weeklyAll.reset -and $null -eq $nullWireJson.sessionReset -and
+    $null -eq $nullWireJson.redeemableResets.expiresAt) "$($nullWireRow.PSObject.Properties['subscription'].TypeNameOfValue)/$($nullWireRow.PSObject.Properties['reset'].TypeNameOfValue)"
 $originalLocal = $env:LOCALAPPDATA
 $originalRegistry = $env:PANTHEON_REGISTRY_DIR
 try {

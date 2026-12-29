@@ -526,7 +526,7 @@ $hp2 = Join-Path $Root 'history2.json'
 $hm2 = Read-History $hp2
 Check 'history v2: per-model and credit series round-trip' ($hm2.m['seven_day_fable'].Count -eq 1 -and $hm2.m['seven_day_fable'][0].u -eq 2 -and $hm2.c.Count -eq 1 -and $hm2.c[0].v -eq 62500 -and $hm2.w.Count -eq 1) ([IO.File]::ReadAllText($hp2))
 $hpV1 = Join-Path $Root 'history-v1.json'
-[IO.File]::WriteAllText($hpV1, ('{{"v":1,"w":[{{"t":{0},"u":45,"r":{1}}}],"s":[{{"t":{0},"u":12,"r":{2}}}]}}' -f ($nU - 600), $rU, ($nU + 3600)))
+[IO.File]::WriteAllText($hpV1, ('{{"v":1,"w":[[{0},45,{1}]],"s":[[{0},12,{2}]]}}' -f [long]($nU - 600), [long]$rU, [long]($nU + 3600)))
 $hv1 = Read-History $hpV1
 Check 'history v1 files still load' ($hv1.w.Count -eq 1 -and $hv1.w[0].u -eq 45 -and $hv1.s.Count -eq 1 -and $hv1.s[0].u -eq 12 -and $hv1.m.Count -eq 0 -and $hv1.c.Count -eq 0) ([IO.File]::ReadAllText($hpV1))
 

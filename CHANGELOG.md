@@ -4,6 +4,8 @@ Each release is listed here, newest first. The version is `$script:Version` in `
 
 ## Unreleased
 
+**Added (Windows):** `olympus_url` and `dashboard_url` in `settings.json` (or `PANTHEON_OLYMPUS_URL` / `PANTHEON_DASHBOARD_URL`) let any team point Pantheon at its own HTTPS usage service and score dashboard, failing closed without sending tokens on invalid or non-HTTPS remote addresses.
+
 **Fixed (Windows):** Pantheon seat details now balance both columns across 360, 1536, and 2560 px with identical dark/light chart heights, unclipped weekday axes, full-contrast Y-axis ticks, amber projected-exhaustion forecast legends, clean 360 px forecast wraps, and WCAG AA contrast on light green limit chips and dark token-setup buttons.
 
 **Fixed (Windows):** running `uninstall.ps1` from an app-sandboxed terminal no longer crashes with a file-in-use error while reading its Task Scheduler transcript log.

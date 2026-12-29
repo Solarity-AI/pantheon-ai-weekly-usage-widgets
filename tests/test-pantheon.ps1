@@ -350,6 +350,41 @@ $readings[1].observedAt = 'unreadable-time'
 $readings[1].windows[0].usedPercent = 60
 $badClock = @(Get-PantheonRows $seats $readings @() $now $false | Where-Object id -eq 'beta')[0]
 Check 'a recent upload cannot turn an invalid observation timestamp into fresh usage' ($badClock.stale -and $null -eq $badClock.weekly) $badClock.stale
+$epDir = Join-Path $Root ('ep-' + [Guid]::NewGuid().ToString('n'))
+[void][IO.Directory]::CreateDirectory($epDir)
+$savedOlyEnv = $env:PANTHEON_OLYMPUS_URL; $savedDashEnv = $env:PANTHEON_DASHBOARD_URL
+try {
+    $env:PANTHEON_OLYMPUS_URL = ''; $env:PANTHEON_DASHBOARD_URL = ''
+    $epDef = Get-PantheonEndpoints $epDir
+    Check 'default endpoints match Solarity Olympus and Company Dashboard when unconfigured' (
+        $epDef.olympus.ok -and $epDef.olympus.url -eq 'https://olympus-pantheon.up.railway.app/api/mcp' -and
+        $epDef.dashboard.ok -and $epDef.dashboard.url -eq 'https://dashboard.solarityai.com/api/scores/today') "$($epDef.olympus.url) | $($epDef.dashboard.url)"
+    Write-PantheonCache (Join-Path $epDir 'settings.json') @{
+        olympus_url = ' https://usage.example.test/api/mcp '
+        dashboard_url = 'http://127.0.0.1:8787/api/scores/today'
+    }
+    $epSet = Get-PantheonEndpoints $epDir
+    Check 'settings.json configures custom HTTPS and loopback HTTP usage and dashboard addresses' (
+        $epSet.olympus.ok -and $epSet.olympus.url -eq 'https://usage.example.test/api/mcp' -and
+        $epSet.dashboard.ok -and $epSet.dashboard.url -eq 'http://127.0.0.1:8787/api/scores/today') "$($epSet.olympus.url) | $($epSet.dashboard.url)"
+    $env:PANTHEON_OLYMPUS_URL = 'https://env.example.test/mcp'
+    $env:PANTHEON_DASHBOARD_URL = 'https://env-dash.example.test/scores'
+    $epEnv = Get-PantheonEndpoints $epDir
+    Check 'PANTHEON_OLYMPUS_URL and PANTHEON_DASHBOARD_URL override settings.json' (
+        $epEnv.olympus.ok -and $epEnv.olympus.url -eq 'https://env.example.test/mcp' -and
+        $epEnv.dashboard.ok -and $epEnv.dashboard.url -eq 'https://env-dash.example.test/scores') "$($epEnv.olympus.url) | $($epEnv.dashboard.url)"
+    $env:PANTHEON_OLYMPUS_URL = ''; $env:PANTHEON_DASHBOARD_URL = ''
+    $badUrls = @('http://usage.example.test/api/mcp', 'https://user:pass@usage.example.test/mcp', 'file:///etc/hosts', 'not a url', 'https://usage.example.test/has space')
+    $allRejected = @($badUrls | Where-Object { (Resolve-PantheonEndpointUrl $_ $script:DefaultOlympusUrl 'olympus_url').ok }).Count -eq 0
+    Write-PantheonCache (Join-Path $epDir 'settings.json') @{ olympus_url = 123; dashboard_url = 'http://remote.example.test/scores' }
+    $epBad = Get-PantheonEndpoints $epDir
+    Check 'remote HTTP, embedded credentials, non-string or malformed endpoint addresses fail closed without falling back' (
+        $allRejected -and -not $epBad.olympus.ok -and $null -eq $epBad.olympus.url -and
+        -not $epBad.dashboard.ok -and $null -eq $epBad.dashboard.url) "$($epBad.olympus.error) | $($epBad.dashboard.error)"
+} finally {
+    $env:PANTHEON_OLYMPUS_URL = $savedOlyEnv
+    $env:PANTHEON_DASHBOARD_URL = $savedDashEnv
+}
 $originalLocal = $env:LOCALAPPDATA
 $originalRegistry = $env:PANTHEON_REGISTRY_DIR
 try {
@@ -535,6 +570,39 @@ try {
     Check 'TC-434 a refused Olympus token says so and keeps the saved rows as stale' (
         $olympusRefused.status -eq 'unauthorized' -and $olympusRefused.message -and $olympusRefused.seats.Count -eq 5 -and
         @($olympusRefused.seats | Where-Object { -not $_.stale }).Count -eq 0) $olympusRefused.status
+    # Custom service URLs in settings.json route requests to those addresses; invalid URLs fail closed without sending tokens.
+    $customSettings = Join-Path $env:LOCALAPPDATA 'PantheonWidget\settings.json'
+    Write-PantheonCache $customSettings @{
+        olympus_url = 'https://team-olympus.example.test/api/mcp'
+        dashboard_url = 'https://team-dash.example.test/api/scores/today'
+    }
+    $script:dashReply.day = $today
+    $customRes = & {
+        $seenUris = New-Object Collections.ArrayList
+        function Invoke-RestMethod($Method, $Uri, $Headers, $Body, $ContentType, $MaximumRedirection, $TimeoutSec, $ErrorAction) {
+            [void]$seenUris.Add("$Method $Uri")
+            if ($Uri -eq 'https://team-dash.example.test/api/scores/today') { return $script:dashReply }
+            return @{ result=@{isError=$false; structuredContent=@{quotas=@{ readings=$readings }}} }
+        }
+        $snap = Get-PantheonSnapshot $true
+        Write-PantheonCache $customSettings @{
+            olympus_url = 'http://insecure.example.test/api/mcp'
+            dashboard_url = 'http://insecure.example.test/api/scores/today'
+        }
+        $beforeBad = $seenUris.Count
+        $badSnap = Get-PantheonSnapshot $true
+        @{ snap=$snap; badSnap=$badSnap; uris=@($seenUris); callsDuringBad=($seenUris.Count - $beforeBad) }
+    }
+    Remove-Item -LiteralPath $customSettings -Force -ErrorAction SilentlyContinue
+    Check 'configured olympus_url and dashboard_url route requests to the team services' (
+        $customRes.snap.status -eq 'ok' -and $customRes.snap.scoresStatus -eq 'ok' -and
+        ($customRes.uris -contains 'Post https://team-olympus.example.test/api/mcp') -and
+        ($customRes.uris -contains 'Get https://team-dash.example.test/api/scores/today')) ($customRes.uris -join '; ')
+    Check 'invalid configured addresses fail closed without making any HTTP request or sending tokens' (
+        $customRes.callsDuringBad -eq 0 -and $customRes.badSnap.status -eq 'error' -and
+        $customRes.badSnap.message -match 'Invalid olympus_url' -and
+        $customRes.badSnap.scoresStatus -eq 'unavailable' -and
+        $customRes.badSnap.scoresMessage -match 'Invalid dashboard_url') "calls=$($customRes.callsDuringBad) $($customRes.badSnap.message)"
 } finally {
     $env:LOCALAPPDATA = $originalLocal
     $env:PANTHEON_REGISTRY_DIR = $originalRegistry

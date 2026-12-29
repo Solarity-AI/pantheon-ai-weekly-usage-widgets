@@ -21,7 +21,7 @@ $want = 'ConvertTo-UtcTime', 'ConvertTo-Unix', 'Get-Left', 'Test-QuotaPercentDec
     'Get-PaceInfo', 'Get-PaceView', 'Write-AtomicText', 'Get-PillFitHeight', 'New-History', 'Read-History', 'Add-HistorySample', 'ConvertTo-HistoryJson', 'Get-ClearX', 'Write-Log',
     'Format-Number', 'Format-Share', 'Format-Points', 'Test-Snoozed', 'Get-SnoozeUntil', 'Format-SnoozeEnd', 'Get-SameWindowSamples', 'Get-DailyBudget', 'Get-ChartGeometry', 'Get-Trend', 'Get-AlertsDue', 'ConvertTo-Settings', 'Add-WindowSample', 'Get-SpendValue', 'Format-DayTime', 'Format-ResetLine', 'Format-UsedShare', 'Get-PaceSummary', 'Get-WindowLabel', 'Invoke-Alerts', 'Get-BindingLimit',
     'Read-JsonFile', 'Write-FlushedText', 'Save-CorruptCopy', 'Test-InBackoff', 'Test-CollectorBusy', 'Read-AlertsSent', 'Test-AlertSent', 'Get-ClampedPosition', 'Format-AlertAt', 'Get-IdleSessionSummary',
-    'Format-ResetWhen', 'Get-CardLayout', 'Get-ContrastRatio', 'Get-AccentText', 'Get-LimitRowModel', 'Get-HeaderTint', 'Format-Age', 'Format-Credits', 'Add-CompiledType'
+    'Format-ResetWhen', 'Get-CardLayout', 'Get-ContrastRatio', 'Get-AccentText', 'Get-LimitRowModel', 'Get-HeaderTint', 'Format-Age', 'Format-Credits', 'Add-CompiledType', 'Get-UsagePageUrl'
 $script:AppDir = $Root; $script:LogPath = Join-Path $Root 'widget.log'; $script:HistoryDays = 15; $script:AnchorGapPx = 8; $script:Inv = [Globalization.CultureInfo]::InvariantCulture
 foreach ($f in $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $want -contains $n.Name }, $true)) { . ([scriptblock]::Create($f.Extent.Text)) }
 foreach ($a2 in $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.AssignmentStatementAst] -and $n.Left.Extent.Text -in '$script:PillXaml', '$script:CardXaml', '$script:Thresholds' }, $true)) { . ([scriptblock]::Create($a2.Extent.Text)) }
@@ -683,6 +683,7 @@ foreach ($f in $ast.FindAll({ param($n) $n -is [System.Management.Automation.Lan
 $rlDir = Join-Path $Root 'reload'; [void](New-Item -ItemType Directory -Path $rlDir -Force)
 $saveAppDir = $script:AppDir; $script:AppDir = $rlDir; $script:LogPath = Join-Path $rlDir 'widget.log'
 $script:SettingsPath = Join-Path $rlDir 'settings.json'; $script:DefaultPollSeconds = 120; $script:Pills = @()
+$script:DefaultUsageUrl = 'https://olympus-pantheon.up.railway.app/#settings'; $script:UsageUrl = $script:DefaultUsageUrl
 $script:Placed = 0; function Update-Placement { $script:Placed++ }
 $script:PollTimer = [pscustomobject]@{ Interval = [TimeSpan]::FromSeconds(120) }
 $rlAt = [DateTime]::UtcNow.AddMinutes(-10)
@@ -699,14 +700,22 @@ $rl2 = Update-SettingsFromFile
 $rl3 = Update-SettingsFromFile
 Check 'reload: a broken edit keeps the last good settings and says why, file left as is' ($rl2 -and $script:Settings.poll -eq 300 -and $script:SettingsError -match '^settings\.json could not be read: .*still using the last good settings' -and [IO.File]::ReadAllText($script:SettingsPath) -eq '{"v":2,"poll":' -and -not (Test-Path ($script:SettingsPath + '.corrupt'))) $script:SettingsError
 Check 'reload: a broken file is read again next round, logged once' (-not $rl3 -and $script:SettingsStamp -eq [DateTime]::MaxValue -and @(Get-Content (Join-Path $rlDir 'widget.log') -ErrorAction SilentlyContinue | Where-Object { $_ -match 'could not be read' }).Count -eq 1) "again=$rl3"
-Set-RlFile '{"v":2,"poll":60}'
+Set-RlFile '{"v":2,"poll":60,"olympus_url":" https://team.example.test/api/mcp ","dashboard_url":"https://dash.example.test/api/scores/today"}'
 $rl4 = Update-SettingsFromFile
 Check 'reload: fixing the file clears the message and applies it' ($rl4 -and $script:SettingsError -eq '' -and $script:Settings.poll -eq 60 -and $script:PollTimer.Interval.TotalSeconds -eq 60) "err=$($script:SettingsError)"
+$savedUsageUrl = $script:UsageUrl
 Set-RlFile '{oops'
 [void](Update-SettingsFromFile)
 Save-Settings
 $rl5 = Update-SettingsFromFile
-Check 'reload: a menu change over a broken file keeps it as .corrupt and is not reloaded as an edit' ((Test-Path ($script:SettingsPath + '.corrupt')) -and $script:SettingsError -eq '' -and -not $rl5 -and ((Get-Content $script:SettingsPath -Raw | ConvertFrom-Json).poll -eq 60)) "reloaded=$rl5"
+$savedJson = Get-Content $script:SettingsPath -Raw | ConvertFrom-Json
+Check 'reload: a menu change over a broken file keeps it as .corrupt and is not reloaded as an edit' ((Test-Path ($script:SettingsPath + '.corrupt')) -and $script:SettingsError -eq '' -and -not $rl5 -and ($savedJson.poll -eq 60)) "reloaded=$rl5"
+Check 'settings: custom olympus_url and dashboard_url survive Save-Settings and update the token-page origin' (
+    $savedUsageUrl -eq 'https://team.example.test/#settings' -and
+    $savedJson.olympus_url -eq 'https://team.example.test/api/mcp' -and
+    $savedJson.dashboard_url -eq 'https://dash.example.test/api/scores/today' -and
+    (Get-UsagePageUrl 'http://remote.example.test/api/mcp' $script:DefaultUsageUrl) -eq $script:DefaultUsageUrl -and
+    (Get-UsagePageUrl 'http://localhost:8080/api/mcp' $script:DefaultUsageUrl) -eq 'http://localhost:8080/#settings') "$savedUsageUrl | $($savedJson.olympus_url)"
 $script:AppDir = $saveAppDir; $script:LogPath = Join-Path $Root 'widget.log'
 Remove-Item function:Update-Placement
 

@@ -55,6 +55,8 @@ foreach ($page in @(@{ file = 'site\index.html'; base = 'site' }, @{ file = 'REA
     foreach ($r in $refs) { if (-not (Test-Path -LiteralPath (Join-Path (Join-Path $root $page.base) ([Uri]::UnescapeDataString($r))))) { $broken += "$($page.file) -> $r" } }
 }
 if ($broken.Count -gt 0) { $broken | ForEach-Object { Write-Host "FAIL missing link target: $_" }; $fail++ } else { Write-Host 'Links OK (website and README)' }
+$readmeText = [IO.File]::ReadAllText((Join-Path $root 'README.md'))
+if ($readmeText -notmatch 'usage service account') { Write-Host 'FAIL README.md must clearly state that live readings require a usage service account (#640)'; $fail++ } else { Write-Host 'README requirements OK (usage service account stated)' }
 # Website workflow: deploy-pages runs in a later job than upload-pages-artifact. In 1 job its artifact lookup can run
 # before the upload is listed and the deploy fails with "No artifacts named github-pages" (#398).
 $pagesJobs = [regex]::Split(([IO.File]::ReadAllText((Join-Path $root '.github\workflows\pages.yml')) -split '(?m)^jobs:\s*$', 2)[1], '(?m)^  (?=[A-Za-z_-]+:\s*$)')

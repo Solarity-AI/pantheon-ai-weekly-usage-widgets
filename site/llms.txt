@@ -1,6 +1,6 @@
 # Pantheon: AI Weekly Usage Widget
 
-> A free Windows taskbar widget that shows the weekly usage of every Claude, Codex and Antigravity seat a team uses, on every machine, with each account's pace and run-out time. It reads quota readings from Olympus with a read-only token and the seat list from Company Dashboard; it never connects to the individual machines.
+> A free Windows taskbar widget that shows the weekly usage of every Claude, Codex, Antigravity and Grok seat a team uses, on every machine, with each account's pace and run-out time. It reads quota readings from Olympus with a read-only token and the seat list from Company Dashboard or a local seats.json file; it never connects to the individual machines.
 
 Publisher: Solarity AI LLC (https://solarityai.com)
 

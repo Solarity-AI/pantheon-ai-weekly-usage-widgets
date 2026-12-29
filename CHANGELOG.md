@@ -4,6 +4,8 @@ Each release is listed here, newest first. The version is `$script:Version` in `
 
 ## Unreleased
 
+**Fixed (Windows):** the hourly release updater (`widget-release-update.ps1`) now recovers cleanly from a corrupted `config.json` (logging a warning on `-Run` and letting `install.ps1` overwrite it) and from an abandoned per-widget mutex after a terminated run.
+
 **Fixed (Windows):** the Pantheon collector now opts into TLS 1.2 on stock Windows PowerShell 5.1 before calling Olympus or Company Dashboard and serializes missing timestamps, non-Grok subscriptions, and unavailable score fields as JSON `null` instead of empty `{}` objects.
 
 **Added (Windows):** Pantheon can now read its seat list directly from a local JSON file (`%LOCALAPPDATA%\PantheonWidget\seats.json`, `"seats_file"` in `settings.json`, or `PANTHEON_SEATS_FILE`) in standalone `{"seats":[...]}` / array or Company Dashboard `{"accounts":[...]}` format without GitHub CLI.

@@ -114,7 +114,23 @@ function Find-SourceVersion([string]$Dir) {
 
 function Read-Config {
     if (-not (Test-Path -LiteralPath $Config)) { return $null }
-    return (Get-Content -LiteralPath $Config -Raw -Encoding UTF8 | ConvertFrom-Json)
+    $raw = Get-Content -LiteralPath $Config -Raw -Encoding UTF8
+    if ([string]::IsNullOrWhiteSpace($raw)) {
+        Write-Log 'WARN' 'config.json is empty; ignoring it'
+        return $null
+    }
+    try {
+        $obj = $raw | ConvertFrom-Json
+    }
+    catch {
+        Write-Log 'WARN' ("config.json could not be parsed: {0}" -f $_.Exception.Message)
+        return $null
+    }
+    if ($null -eq $obj -or $obj -is [System.Array] -or $obj -is [string] -or $obj -is [ValueType]) {
+        Write-Log 'WARN' 'config.json is not a JSON object; ignoring it'
+        return $null
+    }
+    return $obj
 }
 
 function Save-Config($Cfg) {
@@ -265,7 +281,9 @@ if ($Status) {
 
 # ---------- -Run: the hourly check ----------
 $mutex = New-Object Threading.Mutex($false, "Local\SolarityWidgetReleaseUpdate-$Slug")
-if (-not $mutex.WaitOne(0)) { Write-Log 'INFO' "$Widget`: another check is running"; exit 0 }
+$owned = $false
+try { $owned = $mutex.WaitOne(0) } catch [Threading.AbandonedMutexException] { $owned = $true }
+if (-not $owned) { $mutex.Dispose(); Write-Log 'INFO' "$Widget`: another check is running"; exit 0 }
 $rc = 0
 try {
     $cfg.lastCheck = (Get-Date).ToString('s')
@@ -370,8 +388,9 @@ catch {
     Write-Log 'FAIL' "$Widget`: $($_.Exception.Message)"
 }
 finally {
-    try { Save-Config $cfg } catch { }
+    try { Save-Config $cfg } catch { $null = $_ }
     Limit-Log
-    $mutex.ReleaseMutex()
+    try { $mutex.ReleaseMutex() } catch { $null = $_ }
+    $mutex.Dispose()
 }
 exit $rc

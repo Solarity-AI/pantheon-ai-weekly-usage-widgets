@@ -48,12 +48,23 @@ foreach ($w in @('pantheon-widget')) {
 $noBom = @($updaterName, 'widget-release-update-test.ps1')   # shared with the other repos byte for byte: ASCII only
 
 $failed = @()
-foreach ($f in Get-ChildItem -Path $root -Recurse -Filter *.ps1) {
+$strict = New-Object Text.UTF8Encoding($false, $true)
+foreach ($f in Get-ChildItem -Path $root -Recurse -Filter *.ps1 | Where-Object { $_.FullName.Substring($root.Length) -notmatch '^[\\/](\.git|dist|node_modules)[\\/]' }) {
     $bytes = [IO.File]::ReadAllBytes($f.FullName)
     if ($noBom -contains $f.Name) {
         foreach ($b in $bytes) { if ($b -gt 127) { $failed += "$($f.Name): non-ASCII text, which needs a UTF-8 BOM (keep this shared file ASCII)"; break } }
     } elseif (-not ($bytes.Length -ge 3 -and $bytes[0] -eq 0xEF -and $bytes[1] -eq 0xBB -and $bytes[2] -eq 0xBF)) {
-        if ($Check) { $failed += "$($f.Name): no UTF-8 BOM" } else { [IO.File]::WriteAllText($f.FullName, [IO.File]::ReadAllText($f.FullName, [Text.Encoding]::UTF8), $bom); "BOM added: $($f.Name)" }
+        if ($Check) { $failed += "$($f.Name): no UTF-8 BOM" }
+        else {
+            try {
+                $decoded = $strict.GetString($bytes)
+                [IO.File]::WriteAllText($f.FullName, $decoded, $bom)
+                "BOM added: $($f.Name)"
+            } catch {
+                $failed += "$($f.FullName.Substring($root.Length + 1)): not valid UTF-8 ($($_.Exception.GetBaseException().Message))"
+                continue
+            }
+        }
     }
     $t = $null; $e = $null
     [void][System.Management.Automation.Language.Parser]::ParseFile($f.FullName, [ref]$t, [ref]$e)
@@ -61,7 +72,6 @@ foreach ($f in Get-ChildItem -Path $root -Recurse -Filter *.ps1) {
 }
 # Every text file must be valid UTF-8 (#608): AGENTS.md carried a broken byte (0xC2 before a plain space instead of a
 # no-break space) from #560 on, which every reader and agent saw as "AIÂ Usage" or a replacement character.
-$strict = New-Object Text.UTF8Encoding($false, $true)
 $textExt = @('.md', '.ps1', '.psd1', '.cs', '.sh', '.yml', '.yaml', '.html', '.css', '.js', '.json', '.txt', '.cmd', '.cff', '.xml', '.svg')
 foreach ($f in Get-ChildItem -Path $root -Recurse -File | Where-Object { $textExt -contains $_.Extension.ToLowerInvariant() -and $_.FullName.Substring($root.Length) -notmatch '^[\\/](\.git|dist|node_modules)[\\/]' }) {
     try { [void]$strict.GetString([IO.File]::ReadAllBytes($f.FullName)) }

@@ -142,6 +142,67 @@ if ($shCmd) {
         if (-not $pOk) { Write-Host "FAIL privacy-check.sh guard (badRc=$badRc oneRc=$oneRc leaked=$($oneOut.Contains($secretToken)) missed=$($missed.Count))"; $fail++ }
         else { Write-Host 'Privacy check tests OK (regex error, no-leak, Windows user paths)' }
     } finally { $env:AIW_PRIVATE_WORDS = $savedWords }
+    # Shared POSIX hourly release updater (#565): pure ASCII LF, valid POSIX sh, SIGTERM exits cleanly after releasing
+    # run.lock, and crontab matching is anchored to end-of-line so prefix slugs never remove another widget's line.
+    $shUpd = Join-Path $root 'shared\widget-release-update.sh'
+    $shBytes = [IO.File]::ReadAllBytes($shUpd)
+    $shAsciiLf = (@($shBytes | Where-Object { $_ -eq 13 -or $_ -ge 128 }).Count -eq 0)
+    $shUpdPosix = $shUpd -replace '\\', '/'
+    [void](Invoke-Child $shExe @('-n', $shUpdPosix)); $shSynRc = $LASTEXITCODE
+    $shTestPath = Join-Path $work 'test-wru-sh.sh'
+    $shTestBody = @'
+#!/bin/sh
+set -u
+script=$1
+root=$(mktemp -d 2>/dev/null || mktemp -d -t wrush)
+trap 'rm -rf "$root"' EXIT
+export SOLARITY_WIDGET_UPDATE_HOME="$root/home"
+export SOLARITY_WIDGET_UPDATE_PLATFORM=linux
+first="$root/first"; mkdir -p "$first" "$root/bin"
+printf '## 1.0.0 (2026-12-01)\n' > "$first/CHANGELOG.md"
+# 1. Anchored crontab matching: "Pantheon" never misreports or deletes "pantheon-usage-widget".
+cronfile="$root/fake-crontab"
+printf '15 * * * * /bin/sh /tmp/a.sh --run # solarity-widget-release-update:pantheon-usage-widget\n' > "$cronfile"
+printf '#!/bin/sh\nexit 1\n' > "$root/bin/systemctl"
+cat > "$root/bin/crontab" <<EOF
+#!/bin/sh
+if [ "\${1:-}" = -l ]; then cat "$cronfile" 2>/dev/null || exit 1; exit 0; fi
+if [ "\${1:-}" = - ]; then cat > "$cronfile.new" && mv "$cronfile.new" "$cronfile"; exit 0; fi
+exit 1
+EOF
+chmod 755 "$root/bin/systemctl" "$root/bin/crontab"
+PATH="$root/bin:$PATH" SOLARITY_WIDGET_UPDATE_NO_TASK=1 sh "$script" --register --widget "Pantheon" --repo Solarity-AI/test-widget --installer linux/install.sh --source-dir "$first" >/dev/null 2>&1 || exit 11
+st_prefix=$(PATH="$root/bin:$PATH" sh "$script" --status --widget "Pantheon" 2>&1)
+printf '%s' "$st_prefix" | grep -q 'schedule: missing' || exit 12
+PATH="$root/bin:$PATH" SOLARITY_WIDGET_UPDATE_NO_TASK=0 sh "$script" --register --widget "Pantheon" --repo Solarity-AI/test-widget --installer linux/install.sh --source-dir "$first" >/dev/null 2>&1 || exit 13
+[ "$(grep -c -E '# solarity-widget-release-update:pantheon$' "$cronfile")" = 1 ] || exit 14
+PATH="$root/bin:$PATH" SOLARITY_WIDGET_UPDATE_NO_TASK=0 sh "$script" --unregister --widget "Pantheon" >/dev/null 2>&1 || exit 15
+[ "$(grep -c -F '# solarity-widget-release-update:pantheon-usage-widget' "$cronfile")" = 1 ] || exit 16
+[ "$(grep -c -E '# solarity-widget-release-update:pantheon$' "$cronfile")" = 0 ] || exit 17
+# 2. SIGTERM trap cleans run.lock and exits 143 instead of continuing unlocked.
+sigbin="$root/sigbin"; mkdir -p "$sigbin"
+printf '#!/bin/sh\nsleep 1\nprintf "{\"tag_name\":\"v2.0.0\"}\\n"\n' > "$sigbin/curl"
+chmod 755 "$sigbin/curl"
+SOLARITY_WIDGET_UPDATE_NO_TASK=1 sh "$script" --register --widget "SigTest" --repo Solarity-AI/test-widget --installer linux/install.sh --source-dir "$first" >/dev/null 2>&1 || exit 21
+state="$root/home/sigtest"
+before_res=$(sed -n 's/^lastResult=//p' "$state/config")
+PATH="$sigbin:$PATH" SOLARITY_WIDGET_UPDATE_API="file:///nonexistent" sh "$script" --run --widget "SigTest" >/dev/null 2>&1 &
+sig_pid=$!
+sleep 0.2
+kill -TERM "$sig_pid" 2>/dev/null || true
+wait "$sig_pid"
+sig_rc=$?
+after_res=$(sed -n 's/^lastResult=//p' "$state/config")
+[ "$sig_rc" = 143 ] || exit 22
+[ ! -d "$state/run.lock" ] || exit 23
+[ "$after_res" = "$before_res" ] || exit 24
+exit 0
+'@
+    [IO.File]::WriteAllText($shTestPath, ($shTestBody -replace "`r`n", "`n"), (New-Object Text.UTF8Encoding($false)))
+    $shTestOut = Invoke-Child $shExe @(($shTestPath -replace '\\', '/'), $shUpdPosix) | Out-String; $shTestRc = $LASTEXITCODE
+    if (-not $shAsciiLf -or $shSynRc -ne 0 -or $shTestRc -ne 0) {
+        Write-Host "FAIL widget-release-update.sh guard (asciiLf=$shAsciiLf synRc=$shSynRc testRc=$shTestRc) $shTestOut"; $fail++
+    } else { Write-Host 'POSIX release updater tests OK (ASCII/LF, syntax, SIGTERM exit, anchored crontab)' }
 }
 
 $suites = @(

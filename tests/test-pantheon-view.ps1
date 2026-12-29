@@ -112,10 +112,20 @@ foreach ($width in 360, 1536, 2560) {
             Check "limit and pace details contain no progress bars at $width px" (
                 @($limit.Children | Where-Object { $_ -is [Windows.Controls.DockPanel] }).Count -eq $limit.Children.Count -and
                 $null -eq $script:UI.PaceBarHost.Child) $limit.Children.Count
+            $chipBrush = $limit.Children[0].Children[0].Child.Foreground
+            Check "nearly full (99.72%) weekly limit row chip stays orange on Pantheon detail at $width px" (
+                $chipBrush -eq $theme.orangeChipB) ([string]$chipBrush)
         } elseif ($width -eq 360) {
+            Check 'card border does not clip its DropShadowEffect to square corner wedges' (-not $script:UI.Card.ClipToBounds) "$($script:UI.Card.ClipToBounds)"
             Check 'all account fields scroll within the narrow work area' ($script:UI.PantheonScroll.ScrollableHeight -gt 0) $script:UI.PantheonScroll.ScrollableHeight
+            Check 'narrow overview keeps its footer divider and bottom scroll fade (#494)' (
+                $script:UI.Divider.Visibility -eq 'Visible' -and $null -ne $script:UI.PantheonScroll.OpacityMask) "$($script:UI.Divider.Visibility)"
             # Under the name each metric keeps its label and fits inside the row.
             $wrapRow = @($script:UI.PantheonScroll.Content.Children | Where-Object { $_ -is [Windows.Controls.Button] -and $_.Tag -eq 'row-3' })[0]
+            $narrowMarkCentre = $script:UI.CardMark.TranslatePoint([Windows.Point]::new($script:UI.CardMark.ActualWidth / 2, 0), $script:UI.Card.Child).X
+            $narrowDot = [Windows.LogicalTreeHelper]::FindLogicalNode($wrapRow.Content, 'Dot')
+            $narrowDotCentre = $narrowDot.TranslatePoint([Windows.Point]::new($narrowDot.ActualWidth / 2, 0), $script:UI.Card.Child).X
+            Check 'narrow row dot centres on the logo dot column' ([Math]::Abs($narrowMarkCentre - $narrowDotCentre) -le 1) "$narrowMarkCentre/$narrowDotCentre"
             $nameLine = [Windows.LogicalTreeHelper]::FindLogicalNode($wrapRow.Content, 'Weekly').Parent
             Check 'the narrow header labels weekly use without shrinking the percentage' (
                 $nameLine.Children[1].Text -eq 'Weekly' -and $nameLine.Children[0].FontSize -ge 19) $nameLine.Children[1].Text

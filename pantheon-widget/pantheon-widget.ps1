@@ -2300,9 +2300,9 @@ $script:CardXaml = @'
         ShowInTaskbar="False" Topmost="True" ResizeMode="NoResize" SizeToContent="Height" Width="796"
         ShowActivated="False" Opacity="0" Left="-32000" Top="-32000" UseLayoutRounding="True"
         TextOptions.TextFormattingMode="Display" IsHitTestVisible="False" FontFamily="Segoe UI Variable Text, Segoe UI">
-  <Border x:Name="Card" Margin="14" CornerRadius="12" BorderThickness="1" Padding="22,16,22,14" ClipToBounds="True">
+  <Border x:Name="Card" Margin="14" CornerRadius="12" BorderThickness="1" Padding="22,16,22,14">
     <Border.Effect>
-      <DropShadowEffect BlurRadius="24" ShadowDepth="4" Direction="270" Opacity="0.35" Color="#000000"/>
+      <DropShadowEffect BlurRadius="20" ShadowDepth="3" Direction="270" Opacity="0.28" Color="#000000"/>
     </Border.Effect>
     <StackPanel>
       <Grid>
@@ -3124,6 +3124,7 @@ function Add-LimitRow {
     # 23h 1m" and, for windows longer than a day, the change over the last 24 hours.
     param([string]$Label, $Window, $Theme, [bool]$First = $false, $Samples = @(), [bool]$ShowBar = $true)
     $m = Get-LimitRowModel $Label $Window $Samples
+    if ($script:ProductKey -eq 'pantheon' -and $null -ne $m.left) { $m.level = Get-PantheonLevel (100.0 - [double]$m.left) }
     $src = $script:Themes[$Theme.name]
     $panel = New-Object Windows.Controls.StackPanel
     $panel.Margin = '0,10,0,2'

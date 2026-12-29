@@ -802,23 +802,22 @@ function Add-PantheonRow {
         [void]$nameLine.Children.Add($account)
         [void]$identity.Children.Add($nameLine)
         $metrics = New-Object Windows.Controls.WrapPanel
-        $metrics.Margin = '0,3,0,1'
+        $metrics.Margin = '0,2,0,0'
         foreach ($metric in @(@('Resets', $reset, $false), @('Score', $score, $false), @('Last 6 h', $last6, $false), @('24 h', $last24, $true), @('Runs out (2 h pace)', $runsOut, $false), @('Before reset', $beforeReset, $false), @($sessionLabel, $session, $false), @('Reset credits', $redeemableReset, $false))) {
             # Each label stays with its value when the line wraps; the last 24 hours stay beside the last 6.
             if (-not $metric[2]) {
                 $pair = New-Object Windows.Controls.StackPanel
-                # 2 px above and below: 4 px of air between the stacked lines, so they read as lines, not a paragraph.
-                $pair.Orientation = 'Horizontal'; $pair.Margin = '0,2,12,2'
+                $pair.Orientation = 'Horizontal'; $pair.Margin = '0,1,10,1'
                 [void]$metrics.Children.Add($pair)
             }
             $label = New-TextBlock $metric[0] 14 $T.dimB
-            $label.VerticalAlignment = 'Center'; $label.Margin = if ($metric[2]) { '12,0,6,0' } else { '0,0,6,0' }
+            $label.VerticalAlignment = 'Center'; $label.Margin = if ($metric[2]) { '8,0,4,0' } else { '0,0,4,0' }
             $metric[1].FontSize = 14; $metric[1].VerticalAlignment = 'Center'; $metric[1].Margin = '0'
             if ($metric[0] -ne 'Score' -or $metric[1].Text -ne 'No score') { [void]$pair.Children.Add($label) }
             [void]$pair.Children.Add($metric[1])
         }
         [void]$identity.Children.Add($metrics)
-        if ($subscriptionLine) { $subscriptionLine.Margin = '0,4,0,3'; [void]$identity.Children.Add($subscriptionLine) }
+        if ($subscriptionLine) { $subscriptionLine.Margin = '0,3,0,2'; [void]$identity.Children.Add($subscriptionLine) }
         $sub.TextWrapping = 'Wrap'
         [void]$identity.Children.Add($sub)
         $body = New-Object Windows.Controls.DockPanel
@@ -846,14 +845,14 @@ function Add-PantheonRow {
             }
             [Windows.Controls.Grid]::SetColumnSpan($subscriptionLine, $body.ColumnDefinitions.Count)
             [Windows.Controls.Grid]::SetRow($subscriptionLine, 1)
-            $subscriptionLine.Margin = '22,2,0,0'
+            $subscriptionLine.Margin = '22,2,0,6'
             [void]$body.Children.Add($subscriptionLine)
-            $RowHeight = [Math]::Max(68, $RowHeight)
+            $RowHeight = [Math]::Max(74, $RowHeight)
         }
     }
     $row = New-PantheonAction $body $T -Square
     $row.BorderBrush = (Get-PantheonFrame $T.name).rule
-    $row.Padding = if ($Narrow) { '6,10' } else { '4,0,8,0' }
+    $row.Padding = if ($Narrow) { '4,6,4,6' } else { '4,0,8,0' }
     $row.MinHeight = if ($Narrow) { 0 } else { $RowHeight }
     $row.Tag = $Seat.id
     [Windows.Automation.AutomationProperties]::SetName($row, "Open details for $($Seat.name)")
@@ -1141,6 +1140,21 @@ function Show-PantheonDetail {
     Update-Chart (Get-ChartGeometry $weekly $samples $pace $Now ($script:ChartW - 2) $script:ChartH) $T $T[$ring + 'RingB'] $ring
 }
 
+function Get-PantheonBottomFade {
+    # Soft bottom fade on the narrow seat list so a scrollable row dissolves cleanly into the footer divider (#494).
+    if ($null -eq $script:PantheonBottomFade) {
+        $mask = New-Object Windows.Media.LinearGradientBrush
+        $mask.StartPoint = New-Object Windows.Point(0, 0)
+        $mask.EndPoint = New-Object Windows.Point(0, 1)
+        [void]$mask.GradientStops.Add((New-Object Windows.Media.GradientStop([Windows.Media.Colors]::Black, 0.0)))
+        [void]$mask.GradientStops.Add((New-Object Windows.Media.GradientStop([Windows.Media.Colors]::Black, 0.955)))
+        [void]$mask.GradientStops.Add((New-Object Windows.Media.GradientStop([Windows.Media.Colors]::Transparent, 1.0)))
+        $mask.Freeze()
+        $script:PantheonBottomFade = $mask
+    }
+    return $script:PantheonBottomFade
+}
+
 function Update-PantheonView {
     param($Data, $T, $State, $Now)
     $ui = $script:UI
@@ -1190,6 +1204,11 @@ function Update-PantheonView {
             $viewer.HorizontalScrollBarVisibility = 'Disabled'
             [Windows.Controls.Grid]::SetRow($viewer, 2); [void]$grid.Children.Add($viewer)
         }
+        $ui.PantheonScroll.add_ScrollChanged({
+            param($sender)
+            if ($sender.Tag -ne 'narrow') { $sender.OpacityMask = $null; return }
+            $sender.OpacityMask = if ($sender.ScrollableHeight -gt 1 -and ($sender.ScrollableHeight - $sender.VerticalOffset) -gt 1) { Get-PantheonBottomFade } else { $null }
+        })
         $ui.PantheonDetailScroll.Content = $ui.Columns
         [void]$grid.Children.Add($title)
         [Windows.Controls.Grid]::SetRow($ui.PantheonHeader, 1); [void]$grid.Children.Add($ui.PantheonHeader)
@@ -1198,8 +1217,9 @@ function Update-PantheonView {
     }
     # The HW widget's frame: a dark gradient card with a 1 DIP neutral hairline, a gradient logo dot and a bold title.
     $frame = Get-PantheonFrame $T.name
+    $isNarrowCard = $script:CardLayout.width -lt 760
     $ui.Card.Background = $frame.card; $ui.Card.BorderBrush = $frame.rim; $ui.Card.BorderThickness = '1.5'
-    $ui.Card.CornerRadius = '16'; $ui.Card.Padding = '20'
+    $ui.Card.CornerRadius = '16'; $ui.Card.Padding = if ($isNarrowCard) { '16,14,16,12' } else { '20' }
     $ui.CardMark.Background = $frame.mark; $ui.CardMark.Width = 14; $ui.CardMark.Height = 14; $ui.CardMark.CornerRadius = '7'
     # The logo dot's centre sits on the rows' dot column and the title starts where the account names start.
     $ui.CardMark.Margin = '2,2,10,0'
@@ -1290,6 +1310,7 @@ function Update-PantheonView {
         }
         [void]$header.Children.Add($note)
     }
+    if ($narrow -and $header.Children.Count -eq 0) { $header.Margin = '0,6,0,0' }
     if ($rows.Count -eq 0) { return }
     $ui.PantheonScroll.Visibility = 'Visible'
     # A grid, not a stack: its star rows stretch to the viewport, so no empty band sits above the footer.
@@ -1338,6 +1359,7 @@ function Update-PantheonView {
         if ($scale -ne $script:PantheonScale) { Set-PantheonScale $scale }
         if ($natural.width + 12 -gt $inner) {
             # Even at normal type size the columns need more room. Use the phone rows here too.
+            $narrow = $true
             $list.Children.Clear()
             $list.RowDefinitions.RemoveRange(2, $ordered.Count)
             [void]$list.Children.Add($line)
@@ -1349,9 +1371,12 @@ function Update-PantheonView {
             [void](Set-PantheonColumns $measured ($scale * $zoom) ($inner / $scale - 12))
         }
     }
-    # Every row, the last one too, draws the same full-width rule; the footer sits right under it, with no second
-    # hairline and no empty band.
-    $ui.Divider.Visibility = 'Collapsed'; $ui.FooterText.Margin = '4,10,0,4'
+    # Wide rows stretch to the footer and draw their own bottom rule; narrow scrollable lists keep the footer divider
+    # and softly fade the bottom edge into it (#494).
+    $ui.PantheonScroll.Tag = if ($narrow) { 'narrow' } else { 'wide' }
+    $ui.PantheonScroll.OpacityMask = if ($narrow) { Get-PantheonBottomFade } else { $null }
+    $ui.Divider.Visibility = if ($narrow) { 'Visible' } else { 'Collapsed' }
+    $ui.FooterText.Margin = '4,10,0,4'
     $hasWhole = @($rows | Where-Object {
         ($_.weeklyWhole -and ((Test-QuotaPercentDecimal $_.weekly) -or
             ($freshIds.ContainsKey($_.id) -and ((Test-QuotaPercentDecimal $_.last6h ([double]::PositiveInfinity)) -or (Test-QuotaPercentDecimal $_.last24h ([double]::PositiveInfinity)))))) -or

@@ -88,6 +88,39 @@ if ($noUpdater.Count -gt 0) { Write-Host "FAIL zip without widget-release-update
 $out = Invoke-Child $ps @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', (Join-Path $PSScriptRoot 'widget-release-update-test.ps1'), '-Script', (Join-Path $root 'shared\widget-release-update.ps1')) | Out-String -Width 250
 if ($LASTEXITCODE -ne 0) { ($out -split "`r?`n") | Where-Object { $_ -match '^FAIL\s' } | ForEach-Object { Write-Host $_.TrimEnd() }; Write-Host 'FAIL release updater test (tests\widget-release-update-test.ps1)'; $fail++ }
 else { Write-Host ('Release updater OK ({0} checks)' -f ([regex]::Matches($out, '(?m)^PASS ')).Count) }
+# Privacy check script: broken regex fails loudly, 1-file match never leaks the secret, and common Windows user-folder paths are caught.
+$shCmd = Get-Command sh -ErrorAction SilentlyContinue
+if (-not $shCmd) { foreach ($c in @("$env:ProgramFiles\Git\bin\sh.exe", "${env:ProgramFiles(x86)}\Git\bin\sh.exe")) { if (Test-Path -LiteralPath $c) { $shCmd = $c; break } } }
+if ($shCmd) {
+    $shExe = if ($shCmd -is [string]) { $shCmd } else { $shCmd.Source }
+    $pWork = Join-Path $work 'privacy-test'
+    [void](New-Item -ItemType Directory -Path (Join-Path $pWork 'tools') -Force)
+    Copy-Item -LiteralPath (Join-Path $root 'tools\privacy-check.sh') -Destination (Join-Path $pWork 'tools\privacy-check.sh') -Force
+    $pScript = Join-Path $pWork 'tools\privacy-check.sh'
+    $savedWords = $env:AIW_PRIVATE_WORDS
+    try {
+        [void](Invoke-Child 'git' @('-C', $pWork, 'init', '-q'))
+        $secretToken = 'PrivateFixtureName99'
+        [IO.File]::WriteAllText((Join-Path $pWork 'note.txt'), "hello $secretToken`n")
+        [void](Invoke-Child 'git' @('-C', $pWork, 'add', 'note.txt'))
+        $env:AIW_PRIVATE_WORDS = '(bad'
+        [void](Invoke-Child $shExe @($pScript)); $badRc = $LASTEXITCODE
+        $env:AIW_PRIVATE_WORDS = $secretToken
+        $oneOut = Invoke-Child $shExe @($pScript) | Out-String; $oneRc = $LASTEXITCODE
+        $env:AIW_PRIVATE_WORDS = ''
+        $uPrefix = 'C:' + '\Users' + '\'
+        $uCases = @($uPrefix + 'jane.doe\a', ('c:' + '\users' + '\john_smith\a'), ('C:' + '/Users' + '/john-doe/a'), ('C:' + '\\Users' + '\\alice\\a'), ($uPrefix + 'John Doe\a'))
+        $missed = @()
+        foreach ($uc in $uCases) {
+            [IO.File]::WriteAllText((Join-Path $pWork 'note.txt'), "$uc`n")
+            [void](Invoke-Child $shExe @($pScript))
+            if ($LASTEXITCODE -eq 0) { $missed += $uc }
+        }
+        $pOk = ($badRc -ge 2) -and ($oneRc -eq 1) -and ($oneOut -match 'note\.txt:1') -and (-not $oneOut.Contains($secretToken)) -and ($missed.Count -eq 0)
+        if (-not $pOk) { Write-Host "FAIL privacy-check.sh guard (badRc=$badRc oneRc=$oneRc leaked=$($oneOut.Contains($secretToken)) missed=$($missed.Count))"; $fail++ }
+        else { Write-Host 'Privacy check tests OK (regex error, no-leak, Windows user paths)' }
+    } finally { $env:AIW_PRIVATE_WORDS = $savedWords }
+}
 
 $suites = @(
     @{ name = 'Core'; file = 'test-widget-core.ps1'; dir = 'pantheon-widget' },

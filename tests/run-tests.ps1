@@ -134,6 +134,12 @@ if ($shCmd) {
         [void](Invoke-Child $shExe @($pScript)); $badRc = $LASTEXITCODE
         $env:AIW_PRIVATE_WORDS = $secretToken
         $oneOut = Invoke-Child $shExe @($pScript) | Out-String; $oneRc = $LASTEXITCODE
+        $env:AIW_PRIVATE_WORDS = "AbsentWord99`n"
+        [void](Invoke-Child $shExe @($pScript)); $nlRc = $LASTEXITCODE
+        $env:AIW_PRIVATE_WORDS = "AbsentA||AbsentB|"
+        [void](Invoke-Child $shExe @($pScript)); $pipeRc = $LASTEXITCODE
+        $env:AIW_PRIVATE_WORDS = "$secretToken`r"
+        [void](Invoke-Child $shExe @($pScript)); $crRc = $LASTEXITCODE
         $env:AIW_PRIVATE_WORDS = ''
         $uPrefix = 'C:' + '\Users' + '\'
         $uCases = @($uPrefix + 'jane.doe\a', ('c:' + '\users' + '\john_smith\a'), ('C:' + '/Users' + '/john-doe/a'), ('C:' + '\\Users' + '\\alice\\a'), ($uPrefix + 'John Doe\a'))
@@ -143,10 +149,20 @@ if ($shCmd) {
             [void](Invoke-Child $shExe @($pScript))
             if ($LASTEXITCODE -eq 0) { $missed += $uc }
         }
-        $pOk = ($badRc -ge 2) -and ($oneRc -eq 1) -and ($oneOut -match 'note\.txt:1') -and (-not $oneOut.Contains($secretToken)) -and ($missed.Count -eq 0)
-        if (-not $pOk) { Write-Host "FAIL privacy-check.sh guard (badRc=$badRc oneRc=$oneRc leaked=$($oneOut.Contains($secretToken)) missed=$($missed.Count))"; $fail++ }
-        else { Write-Host 'Privacy check tests OK (regex error, no-leak, Windows user paths)' }
+        $pOk = ($badRc -ge 2) -and ($oneRc -eq 1) -and ($oneOut -match 'note\.txt:1') -and (-not $oneOut.Contains($secretToken)) -and ($nlRc -eq 0) -and ($pipeRc -eq 0) -and ($crRc -eq 1) -and ($missed.Count -eq 0)
+        if (-not $pOk) { Write-Host "FAIL privacy-check.sh guard (badRc=$badRc oneRc=$oneRc nlRc=$nlRc pipeRc=$pipeRc crRc=$crRc leaked=$($oneOut.Contains($secretToken)) missed=$($missed.Count))"; $fail++ }
+        else { Write-Host 'Privacy check tests OK (regex error, no-leak, CR/LF/empty alternation, Windows user paths)' }
     } finally { $env:AIW_PRIVATE_WORDS = $savedWords }
+    $vAst = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $root 'tools\verify.ps1'), [ref]$null, [ref]$null)
+    $vSrc = [IO.File]::ReadAllText((Join-Path $root 'tools\verify.ps1'))
+    $vOk = & {
+        $vAst.FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Invoke-VerifyStep' }, $true) | ForEach-Object { . ([scriptblock]::Create($_.Extent.Text)) }
+        $global:LASTEXITCODE = 0
+        $missingOk = -not (Invoke-VerifyStep (Join-Path $work 'no-such-verify-exe.exe') @() 'missing-step')
+        return ($missingOk -and $vSrc -match '\$ErrorActionPreference\s*=\s*''Stop''' -and $vSrc -match 'Get-Command sh -CommandType Application')
+    }
+    if (-not $vOk) { Write-Host 'FAIL verify.ps1 guard (Invoke-VerifyStep / Application sh lookup)'; $fail++ }
+    else { Write-Host 'Verify gate tests OK (fails on broken step invocation and filters sh to Application)' }
     # Shared POSIX hourly release updater (#565): pure ASCII LF, valid POSIX sh, SIGTERM exits cleanly after releasing
     # run.lock, and crontab matching is anchored to end-of-line so prefix slugs never remove another widget's line.
     $shUpd = Join-Path $root 'shared\widget-release-update.sh'

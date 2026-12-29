@@ -9,14 +9,25 @@
     Lint needs the PSScriptAnalyzer module (Install-Module PSScriptAnalyzer -RequiredVersion 1.25.0 -Scope CurrentUser);
     without it lint is skipped with a warning locally and fails in CI. Prints 1 final PASS or FAIL line.
 #>
+$ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 $ps = Join-Path $PSHOME 'powershell.exe'
 $fail = 0
-& $ps -NoProfile -ExecutionPolicy Bypass -File (Join-Path $root 'tests\run-tests.ps1')
-if ($LASTEXITCODE -ne 0) { $fail++ }
+function Invoke-VerifyStep {
+    param([string]$Exe, [string[]]$StepArgs, [string]$Label)
+    try {
+        $global:LASTEXITCODE = 0
+        & $Exe @StepArgs
+        if (-not $? -or $LASTEXITCODE -ne 0) { return $false }
+        return $true
+    } catch {
+        Write-Host ("FAIL {0}: {1}" -f $Label, $_.Exception.Message)
+        return $false
+    }
+}
+if (-not (Invoke-VerifyStep $ps @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', (Join-Path $root 'tests\run-tests.ps1')) 'tests')) { $fail++ }
 if (Get-Module -ListAvailable PSScriptAnalyzer) {
-    & $ps -NoProfile -ExecutionPolicy Bypass -File (Join-Path $root 'tools\lint.ps1')
-    if ($LASTEXITCODE -ne 0) { $fail++ }
+    if (-not (Invoke-VerifyStep $ps @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', (Join-Path $root 'tools\lint.ps1')) 'lint')) { $fail++ }
 } elseif ($env:CI) {
     Write-Host 'FAIL PSScriptAnalyzer is not installed'
     $fail++
@@ -24,11 +35,11 @@ if (Get-Module -ListAvailable PSScriptAnalyzer) {
     Write-Host 'WARN lint skipped: PSScriptAnalyzer is not installed (Install-Module PSScriptAnalyzer -RequiredVersion 1.25.0 -Scope CurrentUser)'
 }
 # Privacy check: no tokens, Windows user folders or (with AIW_PRIVATE_WORDS set) private names in tracked files. Needs sh (Git for Windows).
-$sh = Get-Command sh -ErrorAction SilentlyContinue
+$shCmd = Get-Command sh -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+$sh = if ($shCmd) { $shCmd.Source } else { $null }
 if (-not $sh) { foreach ($c in @("$env:ProgramFiles\Git\bin\sh.exe", "${env:ProgramFiles(x86)}\Git\bin\sh.exe")) { if (Test-Path -LiteralPath $c) { $sh = $c; break } } }
 if ($sh) {
-    & $sh (Join-Path $root 'tools/privacy-check.sh')
-    if ($LASTEXITCODE -ne 0) { $fail++ }
+    if (-not (Invoke-VerifyStep $sh @((Join-Path $root 'tools/privacy-check.sh')) 'privacy check')) { $fail++ }
 } elseif ($env:CI) {
     Write-Host 'FAIL privacy check needs sh'
     $fail++

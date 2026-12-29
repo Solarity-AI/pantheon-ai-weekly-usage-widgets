@@ -33,3 +33,13 @@ jobs:
       - name: 1-command start (the README's command, sample readings only)
         shell: powershell
         run: powershell -NoProfile -STA -ExecutionPolicy Bypass -File pantheon-widget/pantheon-widget.ps1 --render dist/demo
+      # The pictures that step drew (pill, overview and menu in both themes, render.txt, card-sizes.txt), kept as the
+      # run's "render" download so a pull request's look can be checked without a Windows PC.
+      - name: Keep the renders
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: render
+          path: dist/demo
+          retention-days: 14
+          if-no-files-found: warn

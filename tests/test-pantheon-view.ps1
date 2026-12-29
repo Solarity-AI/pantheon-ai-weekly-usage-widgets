@@ -109,6 +109,8 @@ foreach ($width in 360, 1536, 2560) {
                 Check "weekday axis is visible without scrolling at $width px" (
                     $days.Children.Count -gt 0 -and $labelBottom -gt 0 -and
                     $labelBottom + $days.Height -le $viewer.ViewportHeight + 1) "$labelBottom of $($viewer.ViewportHeight) DIP"
+                Check "wide detail fits without vertical scroll and keeps at least 2 pace breakdown rows at $width px (#576)" (
+                    $viewer.ScrollableHeight -le 1 -and $script:UI.PaceLines.Children.Count -ge 2) "scroll=$($viewer.ScrollableHeight) paceRows=$($script:UI.PaceLines.Children.Count)"
             }
             $limit = $script:UI.Rows.Children[0]
             $resetLabel = @($limit.Children[-1].Children | Where-Object { $_.Text -like 'Resets *' })[0]
@@ -123,6 +125,18 @@ foreach ($width in 360, 1536, 2560) {
             $chipBrush = $limit.Children[0].Children[0].Child.Foreground
             Check "nearly full (99.72%) weekly limit row chip stays orange on Pantheon detail at $width px" (
                 $chipBrush -eq $theme.orangeChipB) ([string]$chipBrush)
+            $legendRuns = @($script:UI.ChartLegend.Inlines)
+            $fcSwatch = if ($legendRuns.Count -ge 6) { $legendRuns[4].Foreground } else { $null }
+            Check "projected exhaustion chart forecast legend uses amber rather than red on Pantheon at $width px (#576)" (
+                $fcSwatch -eq $frame.amber -and $fcSwatch -ne $theme.redB) ([string]$fcSwatch)
+            $darkChartH = $script:ChartH
+            $script:ForceTheme = 'light'; $lightTheme = Get-ThemeBrushes
+            $script:UI.Rows.Children.Clear(); $script:UI.HeroLines.Children.Clear(); $script:UI.PaceLines.Children.Clear()
+            Update-PantheonView $data $lightTheme @{} $clock
+            $lightChartH = $script:ChartH
+            $script:ForceTheme = 'dark'
+            Check "first-pass dark and second-pass light detail renders compute identical chart height at $width px (#576)" (
+                [Math]::Abs($darkChartH - $lightChartH) -le 1) "dark=$darkChartH light=$lightChartH"
         } elseif ($width -eq 360) {
             Check 'card border does not clip its DropShadowEffect to square corner wedges' (-not $script:UI.Card.ClipToBounds) "$($script:UI.Card.ClipToBounds)"
             Check 'all account fields scroll within the narrow work area' ($script:UI.PantheonScroll.ScrollableHeight -gt 0) $script:UI.PantheonScroll.ScrollableHeight

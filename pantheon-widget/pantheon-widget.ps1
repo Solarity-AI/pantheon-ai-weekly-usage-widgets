@@ -3314,9 +3314,11 @@ function Update-Chart {
         [void]$ui.ChartDays.Children.Add($tb)
     }
     # The scale at the top left ("100%") and on the 25/50/75% gridlines, so a point on the line reads as a share.
-    foreach ($tk in @(@((Format-QuotaPercent 100), 2.0), @((Format-QuotaPercent 75), ($H * 0.25 - 17)), @((Format-QuotaPercent 50), ($H * 0.5 - 17)), @((Format-QuotaPercent 25), ($H * 0.75 - 17)))) {
+    $topLabel = Format-QuotaPercent 100
+    foreach ($tk in @(@($topLabel, 2.0), @((Format-QuotaPercent 75), ($H * 0.25 - 18)), @((Format-QuotaPercent 50), ($H * 0.5 - 18)), @((Format-QuotaPercent 25), ($H * 0.75 - 18)))) {
         if ([double]$tk[1] -lt 0) { continue }
-        $sc = New-TextBlock $tk[0] 13 $T.dimB
+        if ($tk[0] -ne $topLabel -and [double]$tk[1] -lt 22) { continue }
+        $sc = New-TextBlock $tk[0] 13.5 $T.dimB
         $sc.TextWrapping = 'NoWrap'; $sc.Opacity = 0.85
         [Windows.Controls.Canvas]::SetLeft($sc, 5); [Windows.Controls.Canvas]::SetTop($sc, [double]$tk[1])
         [void]$ui.Chart.Children.Add($sc)
@@ -3343,7 +3345,9 @@ function Update-Chart {
     $area.Fill = $fillG
     [void]$ui.Chart.Children.Add($area)
     [void]$ui.Chart.Children.Add((New-Polyline $Geo.even $T.dimB 1.0 $true))
-    $fcBrush = $(if ($Geo.runs_out) { $T.redB } else { $LevelBrush })
+    $fcBrush = $(if ($Geo.runs_out) {
+        if ($script:ProductKey -eq 'pantheon') { (Get-PantheonFrame $T.name).amber } else { $T.redB }
+    } else { $LevelBrush })
     if ($null -ne $Geo.forecast) { [void]$ui.Chart.Children.Add((New-Polyline $Geo.forecast $fcBrush 1.6 $true)) }
     [void]$ui.Chart.Children.Add((New-Polyline $Geo.actual $LevelBrush 2.2 $false))
     $dot = New-Object Windows.Shapes.Ellipse

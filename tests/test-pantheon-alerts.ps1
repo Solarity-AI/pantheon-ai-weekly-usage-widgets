@@ -31,6 +31,12 @@
     $alpha.lastRead = $epoch - 1801
     $beta.stale = $true
     Check 'outdated and unreadable seats never send alerts' (@(Get-PantheonAlerts $data $settings @{} $now).Count -eq 0) ''
+    $skewed = $alpha.Clone(); $skewed.lastRead = $epoch + 30; $skewed.stale = $false
+    $farFuture = $alpha.Clone(); $farFuture.lastRead = $epoch + 61; $farFuture.stale = $false
+    Check 'a reading up to 60 s ahead of the local clock stays fresh and alerts, matching the collector, while >60 s stays stale' (
+        (Test-PantheonFresh $skewed $epoch) -and -not (Test-PantheonFresh $farFuture $epoch) -and
+        @(Get-PantheonAlerts @{ status = 'ok'; seats = @($skewed, $farFuture) } $settings @{} $now).Count -eq 1) (
+        "skew30=$(Test-PantheonFresh $skewed $epoch), skew61=$(Test-PantheonFresh $farFuture $epoch)")
     $beta.stale = $false; $beta.reset += 604800
     Check 'a new weekly window can alert again' (@(Get-PantheonAlerts $data $settings $sent $now).Count -eq 1) ''
     $settings.snooze_until = $epoch + 60

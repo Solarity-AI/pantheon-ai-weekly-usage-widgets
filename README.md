@@ -54,11 +54,13 @@ powershell -NoProfile -STA -ExecutionPolicy Bypass -File "$env:LOCALAPPDATA\Pant
 
 ## Requirements
 
+The Pantheon widget is free to download and use, but live quota readings require a **usage service account** — either an Olympus account on a team instance or your own self-hosted Olympus-compatible service (`olympus_url` below). Solarity AI's hosted Olympus instance is not open for public self-signup. To try the widget with sample data and no account or token, use the `--render dist/demo` command above.
+
 - Windows 11, with the built-in **Windows PowerShell 5.1**. Windows 10 has it too, but no test run there is recorded yet. Nothing to install, no admin rights.
-- Seat list: drop a local `seats.json` in `%LOCALAPPDATA%\PantheonWidget` (or point `"seats_file"` in `settings.json` or `PANTHEON_SEATS_FILE` at a JSON file with `{"seats":[{"id":"alpha","name":"Alpha","tool":"claude","collector":"pc-1","machine":"Office"}]}` or Company Dashboard's `{"accounts":[...]}` format) — no GitHub CLI required. Teams using Company Dashboard can still use GitHub CLI or `PANTHEON_REGISTRY_DIR`.
-- An Olympus token: open the token page from the widget and create a token in Olympus Settings → AI tool access with only the `olympus.read` permission, then paste it into the widget. Windows encrypts the saved token for the signed-in user.
-- Optional, for today's scores: right-click the pill, choose *Set dashboard score token...* and paste the Company Dashboard score token. It is stored the same way, in its own file, and is sent only to Company Dashboard.
-- Optional, for self-hosted services: set `"olympus_url"` and/or `"dashboard_url"` in `%LOCALAPPDATA%\PantheonWidget\settings.json` (or `PANTHEON_OLYMPUS_URL` / `PANTHEON_DASHBOARD_URL`) to point Pantheon at your team's own `https://` (or `http://localhost`) endpoints. Invalid or non-HTTPS remote addresses fail closed without sending tokens.
+- **Usage service account and read-only token:** live readings require an account on an Olympus usage service (or your own self-hosted Olympus-compatible endpoint). Once you have access to that service, open the token page from the widget, create a token in Olympus Settings → AI tool access with only the `olympus.read` permission, and paste it into the widget. Windows encrypts the saved token for the signed-in user.
+- **Seat list:** drop a local `seats.json` in `%LOCALAPPDATA%\PantheonWidget` (or point `"seats_file"` in `settings.json` or `PANTHEON_SEATS_FILE` at a JSON file with `{"seats":[{"id":"alpha","name":"Alpha","tool":"claude","collector":"pc-1","machine":"Office"}]}` or Company Dashboard's `{"accounts":[...]}` format) — no GitHub CLI required. Teams using Company Dashboard can still use GitHub CLI or `PANTHEON_REGISTRY_DIR`.
+- **Optional, for today's scores:** right-click the pill, choose *Set dashboard score token...* and paste the Company Dashboard score token. It is stored the same way, in its own file, and is sent only to Company Dashboard.
+- **Optional, for self-hosted services:** set `"olympus_url"` and/or `"dashboard_url"` in `%LOCALAPPDATA%\PantheonWidget\settings.json` (or `PANTHEON_OLYMPUS_URL` / `PANTHEON_DASHBOARD_URL`) to point Pantheon at your team's own `https://` (or `http://localhost`) endpoints. Invalid or non-HTTPS remote addresses fail closed without sending tokens.
 
 ## Install
 
@@ -101,7 +103,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "$env:LOCALAPPDATA\ClaudeUsa
 
 ## How it works
 
-- Pantheon's collector (`pantheon-usage.ps1`) runs in a hidden PowerShell process every minute. It reads the seat registry from Company Dashboard and asks Olympus (`olympus_ai_usage`, read-only) for the latest quota readings. It never connects to the individual machines.
+- Pantheon's collector (`pantheon-usage.ps1`) runs in a hidden PowerShell process every minute. It reads the seat list from a local `seats.json` file or Company Dashboard and asks Olympus (`olympus_ai_usage`, read-only) for the latest quota readings. It never connects to the individual machines.
 - The Olympus token goes only to Olympus and the score token only to Company Dashboard. Neither is logged, cached in plain text or passed on a command line.
 - Local files live in `%LOCALAPPDATA%\PantheonWidget`: `settings.json`, `seat-readings.json` (cached Olympus readings and weekly history), `seat-registry.json`, `day-scores.json`, `alerts.json`, `olympus-token.dpapi`, `day-scores-token.dpapi`, and `widget.log`.
 - The pace compares each account's use with even use over the week and says when the allowance runs out at the current speed. It is an estimate from the readings, not an official forecast.

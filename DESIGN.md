@@ -59,7 +59,7 @@ used in the last 6 and 24 hours, as whole numbers except in `[99, 100)` where 2 
 history of readings, each pool of a shared seat with its own. They are amounts, not how full the limit is, so they are
 16 DIP bold in the neutral text colour, never a level colour; a 0% is muted like the other quiet zeros. A span Olympus cannot measure shows “No history”. An old reading shows “Stale”. The tooltip gives the reason.
 
-Runs out shows the Central time at the last 2 hours’ pace. A time on a different day includes its weekday.
+Runs out shows the PC’s local time at the last 2 hours’ pace. A time on a different day includes its weekday.
 Before reset shows the days and hours between that time and the weekly reset. A positive lead uses the existing amber
 warning colour. Both cells use 16 DIP semibold, with muted text for a missing value. A short sample carries a tilde.
 Hovering over either value or opening the seat shows the hourly pace and the forecast at the 24-hour pace.

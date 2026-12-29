@@ -80,9 +80,11 @@ foreach ($width in 360, 1536, 2560) {
             $seat = $data.seats | Where-Object id -eq $script:PantheonSelected
             $detail = [Windows.LogicalTreeHelper]::FindLogicalNode($script:UI.HeroLines, 'ForecastDetail')
             $forecast = Get-PantheonForecast $seat $true (ConvertTo-Unix $clock)
-            Check "tapping a seat shows its 2 h and 24 h forecasts at $width px" (
+            $captionNode = [Windows.LogicalTreeHelper]::FindLogicalNode($script:UI.HeroLines, 'ForecastCaption')
+            Check "tapping a seat shows its 2 h and 24 h forecasts in local time at $width px" (
+                $null -ne $captionNode -and $captionNode.Text -eq 'If recent use continues · local time' -and
                 $detail.Text -eq $forecast.detail -and $detail.Text -match '24 h' -and $detail.Text -match '2 h' -and
-                $detail.FontSize -ge 16 -and $detail.TextWrapping -eq 'Wrap') $detail.Text
+                $detail.FontSize -ge 16 -and $detail.TextWrapping -eq 'Wrap') "$($captionNode.Text) | $($detail.Text)"
             $resetDetailNode = [Windows.LogicalTreeHelper]::FindLogicalNode($script:UI.HeroLines, 'RedeemableResetDetail')
             Check "tapping a seat shows its redeemable reset detail and source at $width px" (
                 $null -ne $resetDetailNode -and $resetDetailNode.Text -like '*Source:*' -and $resetDetailNode.TextWrapping -eq 'Wrap') ($resetDetailNode.Text)

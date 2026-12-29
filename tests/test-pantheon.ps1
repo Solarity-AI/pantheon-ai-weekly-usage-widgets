@@ -718,63 +718,77 @@ try {
 }
 . (Join-Path $PSScriptRoot 'test-pantheon-alerts.ps1')
 . (Join-Path $PSScriptRoot 'test-pantheon-view.ps1')
-# Fixed instants keep these forecasts independent of the PC's time zone and the day the tests run.
+# Fixed instants with an explicit zone keep clock assertions independent of the runner's zone, while the default call
+# verifies that omitted zones format in the PC's local time (#639).
 $noon = [DateTimeOffset]::Parse('2026-01-12T18:00:00Z').ToUnixTimeSeconds()
 $hour = 3600
+$centralTz = [TimeZoneInfo]::FindSystemTimeZoneById('Central Standard Time')
+$tokyoTz = [TimeZoneInfo]::CreateCustomTimeZone('Test-JST', [TimeSpan]::FromHours(9), 'Test-JST', 'Test-JST')
 $sample = @{weekly=80; lastRead=$noon; reset=($noon + 57 * $hour); pace2h=5; pace2hPartial=$false; pace24h=1}
-$forecast = Get-PantheonForecast $sample $true $noon
-Check '2 h pace predicts a same-day Central clock and a positive 2 d 5 h lead' (
+$localDefault = Get-PantheonForecast $sample $true $noon
+$localToday = [TimeZoneInfo]::ConvertTime([DateTimeOffset]::FromUnixTimeSeconds($noon), [TimeZoneInfo]::Local)
+$localEnd = [TimeZoneInfo]::ConvertTime([DateTimeOffset]::FromUnixTimeSeconds($noon + 4 * $hour), [TimeZoneInfo]::Local)
+$localFmt = if ($localEnd.Date -eq $localToday.Date) { 'HH:mm' } else { 'ddd HH:mm' }
+$localWant = $localEnd.ToString($localFmt, [Globalization.CultureInfo]::InvariantCulture)
+Check 'default forecast formats Runs out in the PC local time zone rather than hardcoding Central time (#639)' (
+    $localDefault.runsOut -eq $localWant -and $localDefault.beforeReset -eq '2 d 5 h' -and $localDefault.warning) "$($localDefault.runsOut) vs $localWant"
+$tokyoForecast = Get-PantheonForecast $sample $true $noon $tokyoTz
+Check 'a non-Central time zone formats Runs out in that zone and keeps the same elapsed lead (#639)' (
+    $tokyoForecast.runsOut -eq '07:00' -and $tokyoForecast.beforeReset -eq '2 d 5 h' -and $tokyoForecast.warning -and
+    $tokyoForecast.detail -like '*2 h*5.0%/h*07:00*2 d 5 h early*24 h*1.0%/h*23:00*1 d 13 h early*') $tokyoForecast.detail
+$forecast = Get-PantheonForecast $sample $true $noon $centralTz
+Check '2 h pace predicts a same-day clock and a positive 2 d 5 h lead' (
     $forecast.runsOut -eq '16:00' -and $forecast.beforeReset -eq '2 d 5 h' -and $forecast.warning) $forecast.runsOut
 Check 'both rates and the next-day forecast use the same real weekly reset' (
     $forecast.detail -like '*2 h*5.0%/h*16:00*2 d 5 h early*24 h*1.0%/h*Tue 08:00*1 d 13 h early*') $forecast.detail
 Check 'redrawing the same reading 5 minutes later does not move the forecast' (
-    (Get-PantheonForecast $sample $true ($noon + 300)).runsOut -eq '16:00') ''
+    (Get-PantheonForecast $sample $true ($noon + 300) $centralTz).runsOut -eq '16:00') ''
 $sample.pace2hPartial = $true
-$short = Get-PantheonForecast $sample $true $noon
+$short = Get-PantheonForecast $sample $true $noon $centralTz
 Check 'short history marks the time, lead and hourly rate as estimates' (
     $short.runsOut -eq '~16:00' -and $short.beforeReset -eq '~2 d 5 h' -and $short.detail -like '*~5.0%/h*Less than 2 h*') $short.detail
 $sample.pace2h = 0
 Check 'a real zero from short history still marks its estimate' (
-    (Get-PantheonForecast $sample $true $noon).runsOut -eq '~✅ lasts to reset') ''
+    (Get-PantheonForecast $sample $true $noon $centralTz).runsOut -eq '~✅ lasts to reset') ''
 $sample.pace2hPartial = $false
 $sample.reset = $noon + 10 * $hour
 foreach ($rate in 0, 1, 2) {
     $sample.pace2h = $rate
-    $safe = Get-PantheonForecast $sample $true $noon
+    $safe = Get-PantheonForecast $sample $true $noon $centralTz
     Check "a rate of $rate lasting to or beyond reset has no warning or made-up lead" (
         $safe.runsOut -eq '✅ lasts to reset' -and $safe.beforeReset -eq 'On track' -and -not $safe.warning) $safe.runsOut
 }
 $sample.pace2h = 2.001
-$soon = Get-PantheonForecast $sample $true $noon
+$soon = Get-PantheonForecast $sample $true $noon $centralTz
 Check 'a small positive lead warns even when it is under 1 h, without first rounding the rate' (
     $soon.beforeReset -eq '<1 h' -and $soon.warning -and $soon.detail -like '*24 h*✅ lasts to reset*') $soon.detail
 $sample.pace2h = $null
-$missing = Get-PantheonForecast $sample $true $noon
+$missing = Get-PantheonForecast $sample $true $noon $centralTz
 Check 'a missing short rate never borrows the known daily rate' (
     $missing.runsOut -eq 'No history' -and $missing.beforeReset -eq 'No history' -and -not $missing.warning -and $missing.detail -like '*2 h · No history*24 h*1.0%/h*') $missing.detail
 $sample.pace24h = $null
 $sample.weekly = 100
-$full = Get-PantheonForecast $sample $true $noon
+$full = Get-PantheonForecast $sample $true $noon $centralTz
 Check 'already used up wins even without a rate, with no invented exhaustion time' (
     $full.runsOut -eq 'used up' -and $full.beforeReset -eq 'Time unknown' -and -not $full.warning) $full.runsOut
-Check 'an old full reading cannot claim exhaustion' ((Get-PantheonForecast $sample $false $noon).runsOut -eq 'Stale') ''
+Check 'an old full reading cannot claim exhaustion' ((Get-PantheonForecast $sample $false $noon $centralTz).runsOut -eq 'Stale') ''
 $sample.weekly = $null
 $sample.pace2h = 5
-Check 'missing usage does not predict a time' ((Get-PantheonForecast $sample $true $noon).runsOut -eq 'Waiting') ''
+Check 'missing usage does not predict a time' ((Get-PantheonForecast $sample $true $noon $centralTz).runsOut -eq 'Waiting') ''
 $sample.weekly = 80
 foreach ($reset in $null, $noon, ($noon - 1)) {
     $sample.reset = $reset
-    $unknown = Get-PantheonForecast $sample $true $noon
+    $unknown = Get-PantheonForecast $sample $true $noon $centralTz
     Check "no forecast with an unknown or expired reset ($reset)" (
         $unknown.runsOut -eq 'Waiting' -and $unknown.beforeReset -eq 'Waiting' -and -not $unknown.warning) $unknown.runsOut
 }
 $spring = [DateTimeOffset]::Parse('2026-03-08T07:30:00Z').ToUnixTimeSeconds()
-$jump = Get-PantheonRunout 95 5 ($spring + 25 * $hour) $spring $spring $false
-Check 'Central daylight saving skips a clock hour, while the lead stays 24 elapsed hours' (
+$jump = Get-PantheonRunout 95 5 ($spring + 25 * $hour) $spring $spring $false $centralTz
+Check 'daylight saving skips a clock hour in the active zone, while the lead stays 24 elapsed hours' (
     $jump.runsOut -eq '03:30' -and $jump.beforeReset -eq '1 d 0 h') $jump.runsOut
 $late = [DateTimeOffset]::Parse('2026-07-02T04:30:00Z').ToUnixTimeSeconds()
-$overnight = Get-PantheonRunout 97 3 ($late + 2 * $hour) $late $late $false
-Check 'a change of Central day adds the weekday even within a single universal day' (
+$overnight = Get-PantheonRunout 97 3 ($late + 2 * $hour) $late $late $false $centralTz
+Check 'a change of local day adds the weekday even within a single universal day' (
     $overnight.runsOut -eq 'Thu 00:30' -and $overnight.beforeReset -eq '0 d 1 h') $overnight.runsOut
 $rateLabels = @(foreach ($rate in 0, 0.25, 2.6, 98.99, 99, 99.876, 100) {
     $seat = @{tool='grok';weekly=34;lastRead=$noon;reset=($noon + 48 * $hour);pace2h=$rate}

@@ -4,6 +4,8 @@ Each release is listed here, newest first. The version is `$script:Version` in `
 
 ## Unreleased
 
+**Fixed (Windows):** readings from a collecting machine whose clock is up to 60 seconds ahead of your PC now stay fresh in the overview and taskbar pill and trigger threshold alerts on time instead of showing stale until local time catches up.
+
 **Fixed (Windows):** a seat in the Company Dashboard registry that omits `olympusCollectors` or sets `otherNames` to `null` now loads cleanly instead of causing the whole seat registry to fail.
 
 ## 1.28.2 (2026-12-20)

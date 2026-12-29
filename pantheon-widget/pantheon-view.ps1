@@ -3,8 +3,10 @@
 # The overview plugs into the family card. Seat details reuse its limit rows and burn-up renderer.
 function Test-PantheonFresh {
     param($Seat, [double]$NowUnix)
+    # Match pantheon-usage.ps1's 60 s future tolerance so slight clock skew between collecting machines
+    # does not mark a collector-fresh reading stale in the overview, pill or alerts.
     return ($null -ne $Seat -and -not $Seat.stale -and $null -ne $Seat.weekly -and
-        $null -ne $Seat.lastRead -and $Seat.lastRead -le $NowUnix -and $NowUnix - $Seat.lastRead -le 1800)
+        $null -ne $Seat.lastRead -and $Seat.lastRead -le ($NowUnix + 60) -and ($NowUnix - $Seat.lastRead) -le 1800)
 }
 
 $script:PantheonWholeTip = 'source reports whole percent'

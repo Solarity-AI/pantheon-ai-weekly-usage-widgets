@@ -455,6 +455,45 @@ Check 'missing timestamps, non-Grok subscriptions and day scores emit real JSON 
     $null -eq $nullWireJson.subscription -and $null -eq $nullWireJson.reset -and
     $null -eq $nullWireJson.weeklyAll.reset -and $null -eq $nullWireJson.sessionReset -and
     $null -eq $nullWireJson.redeemableResets.expiresAt) "$($nullWireRow.PSObject.Properties['subscription'].TypeNameOfValue)/$($nullWireRow.PSObject.Properties['reset'].TypeNameOfValue)"
+$ghRegFolder = Join-Path $Root ('gh-reg-' + [Guid]::NewGuid().ToString('n'))
+[void][IO.Directory]::CreateDirectory($ghRegFolder)
+$savedRegEnv = $env:PANTHEON_REGISTRY_DIR; $savedGhSeatsEnv = $env:PANTHEON_SEATS_FILE
+try {
+    $env:PANTHEON_REGISTRY_DIR = ''; $env:PANTHEON_SEATS_FILE = ''
+    $ghRes = & {
+        $script:ghReads = 0; $script:ghFail = $false
+        function Get-Command([string]$Name, $ErrorAction) {
+            if ($Name -eq 'gh.exe') { return [pscustomobject]@{ Source = 'fake-gh.exe' } }
+            Microsoft.PowerShell.Core\Get-Command -Name $Name -ErrorAction $ErrorAction
+        }
+        function Read-PantheonRegistryFile($GitHubCli, $File) {
+            $script:ghReads++
+            if ($script:ghFail) { throw 'gh offline' }
+            if ($File -eq 'accounts.json') { return $registry }
+            return $machines
+        }
+        $first = @(Get-PantheonRegistry $ghRegFolder $false)
+        $afterFirst = $script:ghReads
+        $cachedHit = @(Get-PantheonRegistry $ghRegFolder $false)
+        $afterHit = $script:ghReads
+        [IO.File]::SetLastWriteTimeUtc((Join-Path $ghRegFolder 'seat-registry.json'), [DateTime]::UtcNow.AddMinutes(-31))
+        $expiredHit = @(Get-PantheonRegistry $ghRegFolder $false)
+        $afterExpired = $script:ghReads
+        $script:ghFail = $true
+        $fallbackHit = @(Get-PantheonRegistry $ghRegFolder $true)
+        $emptyDir = Join-Path $Root ('gh-empty-' + [Guid]::NewGuid().ToString('n'))
+        [void][IO.Directory]::CreateDirectory($emptyDir)
+        $emptyErr = ''
+        try { $null = Get-PantheonRegistry $emptyDir $false } catch { $emptyErr = $_.Exception.Message }
+        @{ first=$first.Count; afterFirst=$afterFirst; cachedHit=$cachedHit.Count; afterHit=$afterHit
+            expiredHit=$expiredHit.Count; afterExpired=$afterExpired; fallbackHit=$fallbackHit.Count; emptyErr=$emptyErr }
+    }
+    Check 'Get-PantheonRegistry uses gh.exe, honors the 30-minute cache TTL, and falls back cleanly when offline' (
+        $ghRes.first -eq 4 -and $ghRes.afterFirst -eq 2 -and $ghRes.cachedHit -eq 4 -and $ghRes.afterHit -eq 2 -and
+        $ghRes.expiredHit -eq 4 -and $ghRes.afterExpired -eq 4 -and $ghRes.fallbackHit -eq 4 -and
+        $ghRes.emptyErr -match 'GitHub CLI') (
+        "reads=$($ghRes.afterFirst),$($ghRes.afterHit),$($ghRes.afterExpired) fb=$($ghRes.fallbackHit)")
+} finally { $env:PANTHEON_REGISTRY_DIR = $savedRegEnv; $env:PANTHEON_SEATS_FILE = $savedGhSeatsEnv }
 $originalLocal = $env:LOCALAPPDATA
 $originalRegistry = $env:PANTHEON_REGISTRY_DIR
 try {

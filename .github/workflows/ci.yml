@@ -41,7 +41,17 @@ jobs:
         run: powershell -NoProfile -ExecutionPolicy Bypass -File tools\verify.ps1
       - name: 1-command start (the README's command, sample readings only)
         shell: powershell
-        run: powershell -NoProfile -STA -ExecutionPolicy Bypass -File pantheon-widget/pantheon-widget.ps1 --render dist/demo
+        run: |
+          $ErrorActionPreference = 'Stop'
+          powershell -NoProfile -STA -ExecutionPolicy Bypass -File pantheon-widget/pantheon-widget.ps1 --render dist/demo
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $sizes = 'dist/demo/card-sizes.txt'
+          if (-not (Test-Path -LiteralPath $sizes)) { Write-Host "::error::$sizes was not created by --render"; exit 1 }
+          $clipped = @(Select-String -LiteralPath $sizes -Pattern '\bCLIPPED\b')
+          if ($clipped.Count -gt 0) {
+            $clipped | ForEach-Object { Write-Host "::error::Clipped render: $($_.Line)" }
+            exit 1
+          }
       # The pictures that step drew (pill, overview and menu in both themes, render.txt, card-sizes.txt), kept as the
       # run's "render" download so a pull request's look can be checked without a Windows PC.
       - name: Keep the renders

@@ -77,6 +77,7 @@ $retiredAuto = @('macos.yml', 'linux.yml' | Where-Object {
 })
 if ($retiredAuto.Count -gt 0) { Write-Host "FAIL retired port workflows must not run automatically on push or pull_request (#661): $($retiredAuto -join ', ')"; $fail++ } else { Write-Host 'Retired port workflows OK (manual workflow_dispatch only)' }
 if ($ciYml -notmatch 'actions/cache@' -or $ciYml -notmatch 'PSScriptAnalyzer') { Write-Host 'FAIL CI workflow: must cache PSScriptAnalyzer across runs (#675)'; $fail++ } else { Write-Host 'CI lint cache OK (PSScriptAnalyzer cached)' }
+if ($ciYml -notmatch 'card-sizes\.txt' -or $ciYml -notmatch 'CLIPPED') { Write-Host 'FAIL CI workflow: --render step must fail when card-sizes.txt reports CLIPPED (#654)'; $fail++ } else { Write-Host 'CI render clip gate OK (fails on CLIPPED)' }
 # Times on the card and in alerts are 24-hour with English day names. Culture-dependent time formats mix
 # "2:00 PM" or "Sa" into that text (QA-02), so no Windows script may use them.
 $cultureTimes = @(Get-ChildItem -Path $root -Recurse -Filter *.ps1 | Where-Object { $_.FullName -notmatch '\\(tests|dist)\\' } |

@@ -8,13 +8,20 @@ set -u
 cd "$(dirname "$0")/.." || exit 1
 fail=0
 if [ -n "${AIW_PRIVATE_WORDS:-}" ]; then
-  hits=$(git grep -I -n -i -E -e "$AIW_PRIVATE_WORDS" --)
-  rc=$?
-  if [ "$rc" -ge 2 ]; then
-    echo "privacy-check: private-name scan failed (exit $rc)" >&2
-    exit 2
+  # Strip CR, turn newlines into alternations, and drop empty branches ("a||b", trailing "|") so pasted CI secrets
+  # never match every line or miss matches due to trailing \r.
+  words=$(printf '%s' "$AIW_PRIVATE_WORDS" | tr -d '\r' | tr '\n' '|' | sed 's/|\{2,\}/|/g; s/^|//; s/|$//')
+  if [ -z "$words" ]; then
+    echo "privacy-check: AIW_PRIVATE_WORDS is empty after trimming, private-name scan skipped"
+  else
+    hits=$(git grep -I -n -i -E -e "$words" --)
+    rc=$?
+    if [ "$rc" -ge 2 ]; then
+      echo "privacy-check: private-name scan failed (exit $rc)" >&2
+      exit 2
+    fi
+    if [ -n "$hits" ]; then echo "$hits" | cut -d: -f1,2 | head -20; echo "privacy-check: private names found (file:line above)"; fail=1; fi
   fi
-  if [ -n "$hits" ]; then echo "$hits" | cut -d: -f1,2 | head -20; echo "privacy-check: private names found (file:line above)"; fail=1; fi
 else
   echo "privacy-check: AIW_PRIVATE_WORDS not set, private-name scan skipped"
 fi

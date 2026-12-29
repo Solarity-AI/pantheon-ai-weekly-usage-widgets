@@ -4,6 +4,8 @@ Each release is listed here, newest first. The version is `$script:Version` in `
 
 ## Unreleased
 
+**Fixed (Windows):** running `uninstall.ps1` from an app-sandboxed terminal no longer crashes with a file-in-use error while reading its Task Scheduler transcript log.
+
 **Fixed (Windows):** Pantheon cards no longer clip their drop shadow into grey square corner wedges on light or dark themes, the 360 px overview fades smoothly into a footer divider with aligned row dots and top-aligned `Weekly` labels, wide overview rows have cleaner bottom clearance, and nearly-full (`99.72%`) detail limit chips render warm orange instead of red.
 
 **Fixed (Windows):** seats that share a display label keep receiving their readings when Olympus names the account, and readings explicitly named for an unlisted account are no longer attributed to another seat.

@@ -40,6 +40,8 @@ Run them from the repo root exactly as written: forward slashes work in Git Bash
   writes PNGs of the pill and the overview for fixture readings in both themes, plus `render.txt` and `card-sizes.txt`
   (any clipped card says `CLIPPED`); nothing is drawn on screen or written to the installed widget's folder. Add
   `--monitor 2560x1440 --work-area 2560x1352 --scales 100,150` for a large screen. Open the PNGs to check a visual change.
+  Without a Windows PC: every CI run keeps its default-size render as the `render` download (`gh run download <run id> -n render`),
+  and `gh workflow run render.yml --ref <branch>` renders at 360, 1536 and 2560 px wide (download `render-<run number>`).
 
 ## Which check
 

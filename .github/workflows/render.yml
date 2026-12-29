@@ -1,0 +1,59 @@
+name: Render
+
+# On demand only: draws the pill and the overview from the fixture readings (`--render`, no network, nothing on
+# screen) at the screen sizes given, and keeps the PNGs, render.txt and card-sizes.txt as the run's download.
+# Use it to check a visual change at the 360, 1536 and 2560 px widths without a Windows PC:
+#   gh workflow run render.yml --ref <branch>
+#   gh run download <run id> -n render-<run number>
+# Org rules: manual runs only (no push, no schedule, no pull_request); the CI workflow keeps the default size render.
+on:
+  workflow_dispatch:
+    inputs:
+      sizes:
+        description: 'Monitor/work-area pairs, space separated (<W>x<H>/<W>x<H>)'
+        default: '360x780/360x692 1536x960/1536x872 2560x1440/2560x1352'
+        required: false
+      scales:
+        description: 'Card scales in percent, comma separated'
+        default: '100'
+        required: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  render:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Render each size
+        shell: powershell
+        env:
+          SIZES: ${{ inputs.sizes }}
+          SCALES: ${{ inputs.scales }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $fail = 0
+          foreach ($pair in ($env:SIZES -split '\s+' | Where-Object { $_ })) {
+              if ($pair -notmatch '^(\d+x\d+)/(\d+x\d+)$') { Write-Host "::error::size '$pair' is not <W>x<H>/<W>x<H>"; $fail++; continue }
+              $monitor = $Matches[1]; $work = $Matches[2]
+              if ($env:SCALES -notmatch '^\d+(,\d+)*$') { Write-Host "::error::scales '$env:SCALES' is not <n>,<n>"; exit 1 }
+              $out = "dist/render/$monitor"
+              powershell -NoProfile -STA -ExecutionPolicy Bypass -File pantheon-widget/pantheon-widget.ps1 --render $out --monitor $monitor --work-area $work --scales $env:SCALES
+              if ($LASTEXITCODE -ne 0) { Write-Host "::error::render at $monitor failed"; $fail++ }
+              Get-Content -LiteralPath "$out/card-sizes.txt" -ErrorAction SilentlyContinue | ForEach-Object { "$monitor $_" }
+          }
+          if ($fail -gt 0) { exit 1 }
+      - name: Keep the renders
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: render-${{ github.run_number }}
+          path: dist/render
+          retention-days: 14
+          if-no-files-found: warn

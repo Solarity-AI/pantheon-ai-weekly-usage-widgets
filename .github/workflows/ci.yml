@@ -22,7 +22,14 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Cache PSScriptAnalyzer
+        id: pssa-cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/Documents/WindowsPowerShell/Modules/PSScriptAnalyzer
+          key: psscriptanalyzer-windows-1.25.0
       - name: Install PSScriptAnalyzer
+        if: steps.pssa-cache.outputs.cache-hit != 'true'
         shell: powershell
         run: |
           Install-PackageProvider -Name NuGet -MinimumVersion 2.8.5.201 -Scope CurrentUser -Force | Out-Null

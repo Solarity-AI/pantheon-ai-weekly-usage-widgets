@@ -4,6 +4,8 @@ Each release is listed here, newest first. The version is `$script:Version` in `
 
 ## Unreleased
 
+**Fixed (Windows):** seats that share a display label keep receiving their readings when Olympus names the account, and readings explicitly named for an unlisted account are no longer attributed to another seat.
+
 **Fixed (Windows):** Claude weekly readings without a reset time now expire after 7 days just like other providers, and Claude Fable limits keep their reset time, alerts and burn-up chart across polls where Olympus omits `resetsAt`.
 
 **Fixed (Windows):** readings from a collecting machine whose clock is up to 60 seconds ahead of your PC now stay fresh in the overview and taskbar pill and trigger threshold alerts on time instead of showing stale until local time catches up.

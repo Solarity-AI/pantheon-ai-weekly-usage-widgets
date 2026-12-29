@@ -241,18 +241,29 @@ function Get-PantheonReadings([Security.SecureString]$Token) {
     return $reply.result.structuredContent.quotas.readings
 }
 
-# Olympus names the AI account of a reading (Zeus, Apollo...): the seat with that name gets it. An older
-# Olympus identifies only a tool and collector: an unregistered collector is unambiguous for a single seat;
-# shared tools require a registry match (the seat's quotas collector or one of its other names first).
+# Olympus names the AI account of a reading (Zeus, Apollo...): match by that name (or a former name in
+# otherNames.quotas), tie-breaking seats that share a label by collector, and skip readings named for an
+# unlisted account. Older readings without an account name still fall back to collector matching (and an
+# unregistered collector stays unambiguous for a single seat).
 function Get-PantheonSeatReadings($Seats, $Readings) {
     $bySeat = @{}
     foreach ($reading in $Readings) {
         if (-not $reading.collector) { continue }
         $matches = @($Seats | Where-Object tool -eq $reading.tool)
+        if (-not $matches.Count) { continue }
+        $readingAccount = ''
+        if ($reading -is [Collections.IDictionary]) {
+            if ($reading['account']) { $readingAccount = ([string]$reading['account']).Trim() }
+        } elseif ($reading.PSObject.Properties['account'] -and $reading.account) {
+            $readingAccount = ([string]$reading.account).Trim()
+        }
+        if ($readingAccount) {
+            $named = @($matches | Where-Object name -eq $readingAccount)
+            if (-not $named.Count) { $named = @($matches | Where-Object { $readingAccount -in @($_.collectors) }) }
+            $matches = $named
+        }
         if ($matches.Count -gt 1) {
-            $account = $reading.PSObject.Properties['account']
-            $primary = @(if ($account -and $account.Value) { $matches | Where-Object name -eq ([string]$account.Value) })
-            if (-not $primary.Count) { $primary = @($matches | Where-Object { $reading.collector -in @($_.collectors) }) }
+            $primary = @($matches | Where-Object { $reading.collector -in @($_.collectors) })
             if ($primary.Count) { $matches = $primary }
             else { $matches = @($matches | Where-Object { $reading.collector -in $_.machineCollectors }) }
         }

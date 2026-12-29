@@ -432,12 +432,21 @@ function Get-PantheonRows($Seats, $Readings, $Previous, [long]$Now, [bool]$Unava
             $weeklyFableObj = $null
             $activeLimit = 'all'
             if ($seat.tool -eq 'claude' -and $pool -eq 'main') {
+                $priorHistAll = if ($old -and $old.PSObject.Properties['historyAll']) { $old.historyAll } elseif ($old -and (-not $old.PSObject.Properties['activeLimit'] -or $old.activeLimit -ne 'fable')) { $old.history } else { @() }
+                $priorResetAll = if ($old -and $old.PSObject.Properties['weeklyAll'] -and $old.weeklyAll) { $old.weeklyAll.reset } elseif ($old -and (-not $old.PSObject.Properties['activeLimit'] -or $old.activeLimit -ne 'fable')) { $old.reset } else { $null }
+                $priorHistFable = if ($old -and $old.PSObject.Properties['historyFable']) { $old.historyFable } else { @() }
+                $priorResetFable = if ($old -and $old.PSObject.Properties['weeklyFable'] -and $old.weeklyFable) { $old.weeklyFable.reset } elseif ($old -and $old.PSObject.Properties['activeLimit'] -and $old.activeLimit -eq 'fable') { $old.reset } else { $null }
                 if ($useLive) {
-                    $weeklyAllObj = ConvertFrom-PantheonWeeklyWindow $best.week $seat.tool $Now $stale
-                    if ($null -ne $weeklyAllObj -and $null -eq $weeklyAllObj.reset -and $old -and $old.PSObject.Properties['weeklyAll'] -and $old.weeklyAll -and $old.weeklyAll.reset -gt $Now) {
-                        $weeklyAllObj.reset = $old.weeklyAll.reset
+                    if ($null -eq $observed -or $observed -gt $oldestWeekly) {
+                        $weeklyAllObj = ConvertFrom-PantheonWeeklyWindow $best.week $seat.tool $Now $stale
+                        if ($null -ne $weeklyAllObj -and $null -eq $weeklyAllObj.reset -and $null -ne $priorResetAll -and $priorResetAll -gt $Now) {
+                            $weeklyAllObj.reset = $priorResetAll
+                        }
+                        $weeklyFableObj = ConvertFrom-PantheonWeeklyWindow $best.fable $seat.tool $Now $stale
+                        if ($null -ne $weeklyFableObj -and $null -eq $weeklyFableObj.reset -and $null -ne $priorResetFable -and $priorResetFable -gt $Now) {
+                            $weeklyFableObj.reset = $priorResetFable
+                        }
                     }
-                    $weeklyFableObj = ConvertFrom-PantheonWeeklyWindow $best.fable $seat.tool $Now $stale
                 } elseif ($null -ne $observed -and $observed -gt $oldestWeekly) {
                     if ($old -and $old.PSObject.Properties['weeklyAll'] -and $null -ne $old.weeklyAll) {
                         $ca = Get-PantheonPercent $old.weeklyAll.used
@@ -475,13 +484,9 @@ function Get-PantheonRows($Seats, $Readings, $Previous, [long]$Now, [bool]$Unava
                 $last6hNote = if ($null -ne $activeWin) { $activeWin.last6hNote } else { 'No current reading, so the recent use is unknown.' }
                 $last24hNote = if ($null -ne $activeWin) { $activeWin.last24hNote } else { 'No current reading, so the recent use is unknown.' }
 
-                $priorHistAll = if ($old -and $old.PSObject.Properties['historyAll']) { $old.historyAll } elseif ($old -and (-not $old.PSObject.Properties['activeLimit'] -or $old.activeLimit -ne 'fable')) { $old.history } else { @() }
-                $priorResetAll = if ($old -and $old.PSObject.Properties['weeklyAll'] -and $old.weeklyAll) { $old.weeklyAll.reset } elseif ($old) { $old.reset } else { $null }
-                $priorHistFable = if ($old -and $old.PSObject.Properties['historyFable']) { $old.historyFable } else { @() }
-                $priorResetFable = if ($old -and $old.PSObject.Properties['weeklyFable'] -and $old.weeklyFable) { $old.weeklyFable.reset } else { $null }
-                $historyAll = Update-PantheonHistory $priorHistAll $priorResetAll $(if ($weeklyAllObj) { $weeklyAllObj.used }) $(if ($weeklyAllObj) { $weeklyAllObj.reset }) $(if ($observed) { $observed } else { 0 }) $useLive $Now
-                $historyFable = Update-PantheonHistory $priorHistFable $priorResetFable $(if ($weeklyFableObj) { $weeklyFableObj.used }) $(if ($weeklyFableObj) { $weeklyFableObj.reset }) $(if ($observed) { $observed } else { 0 }) $useLive $Now
-                $history = if ($activeLimit -eq 'fable') { $historyFable } else { $historyAll }
+                $historyAll = Update-PantheonHistory $priorHistAll $priorResetAll $(if ($weeklyAllObj) { $weeklyAllObj.used }) $(if ($weeklyAllObj) { $weeklyAllObj.reset }) $(if ($observed) { $observed } else { 0 }) $useLive $Now $historySeconds
+                $historyFable = Update-PantheonHistory $priorHistFable $priorResetFable $(if ($weeklyFableObj) { $weeklyFableObj.used }) $(if ($weeklyFableObj) { $weeklyFableObj.reset }) $(if ($observed) { $observed } else { 0 }) $useLive $Now $historySeconds
+                $history = @(if ($activeLimit -eq 'fable') { $historyFable } else { $historyAll })
             } else {
                 $weekly = if ($useLive) { $best.weekly } else { $cached }
                 if ($null -ne $observed -and $observed -le $oldestWeekly) { $weekly = $null }

@@ -187,7 +187,22 @@ $noFableReadings = @(
 )
 $noFable = @(Get-PantheonRows $seats $noFableReadings @() $now $false) | Where-Object id -eq 'alpha'
 Check 'Claude without Fable -> shows all models and leaves weeklyFable null, never 0' (
-    $noFable.activeLimit -eq 'all' -and $noFable.weekly -eq 14.5 -and $null -eq $noFable.weeklyFable) "$($noFable.activeLimit)/$($noFable.weeklyFable)"
+    $noFable.activeLimit -eq 'all' -and $noFable.weekly -eq 14.5 -and $null -eq $noFable.weeklyFable -and $noFable.history -is [array]) "$($noFable.activeLimit)/$($noFable.weeklyFable)"
+$fablePoll1 = @(Reading 'station-a' 'claude' 120 @((Window 'Week' 'weekly' 30), (FableWindow 80 90000 2 5 1)) $null)
+$fablePoll1[0].windows[0].resetsAt = At 86400
+$fableRow1 = @(Get-PantheonRows $seats $fablePoll1 @() $now $false)
+$fablePoll2 = @(Reading 'station-a' 'claude' 60 @((Window 'Week' 'weekly' 35), (FableWindow 92 90000 3 6 1)) $null)
+$fablePoll2[0].windows[0].resetsAt = $null; $fablePoll2[0].windows[1].resetsAt = $null
+$fableRow2 = @(Get-PantheonRows $seats $fablePoll2 $fableRow1 $now $false)
+$fablePoll3 = @(Reading 'station-a' 'claude' 10 @((Window 'Week' 'weekly' 40), (FableWindow 95 90000 4 7 1)) $null)
+$fablePoll3[0].windows[0].resetsAt = At 86400
+$fableRow3 = @(Get-PantheonRows $seats $fablePoll3 $fableRow2 $now $false)
+$f2Alpha = $fableRow2 | Where-Object id -eq 'alpha'
+$f3Alpha = $fableRow3 | Where-Object id -eq 'alpha'
+Check 'Claude Fable keeps its prior future reset and burn-up history when Olympus omits resetsAt' (
+    $f2Alpha.activeLimit -eq 'fable' -and $f2Alpha.reset -eq ($now + 90000) -and $f2Alpha.weeklyFable.reset -eq ($now + 90000) -and
+    $f2Alpha.weeklyAll.reset -eq ($now + 86400) -and $f3Alpha.historyFable.Count -eq 3 -and $f3Alpha.historyAll.Count -eq 3) (
+    "r2=$($f2Alpha.reset) fh=$($f3Alpha.historyFable.Count) ah=$($f3Alpha.historyAll.Count)")
 $recentOffline = @(Get-PantheonRows $seats @() $recent $now $true)
 Check 'a saved row has no recent use: both spans unknown with the reason' (
     @($recentOffline | Where-Object { $null -ne $_.last6h -or $null -ne $_.last24h -or $_.last6hNote -notlike 'No current reading*' -or $_.last24hNote -notlike 'No current reading*' }).Count -eq 0 -and
@@ -278,6 +293,20 @@ $expiredSources = @{
 foreach ($source in $expiredSources.Keys) {
     $row = $expiredSources[$source]
     Check "$source weekly share and chart expire at one week while the last read remains known" ($null -eq $row.weekly -and $row.history.Count -eq 0 -and $row.stale -and $row.lastRead -eq $now-604799) $row.lastRead
+}
+$undatedClaude = Reading 'station-a' 'claude' 604799 @((Window 'Week' 'weekly' 80), (FableWindow 85 14400 1 2 1)) $null
+$undatedClaude.windows[0].resetsAt = $null; $undatedClaude.windows[1].resetsAt = $null
+$lastWeekClaude = Get-PantheonRows $seats @($undatedClaude) @() $now $false | Where-Object id -eq 'alpha'
+$expiredClaudeSources = @{
+    Olympus = Get-PantheonRows $seats @($undatedClaude) @() ($now+1) $false | Where-Object id -eq 'alpha'
+    Cache = Get-PantheonRows $seats @() @($lastWeekClaude) ($now+1) $true | Where-Object id -eq 'alpha'
+}
+foreach ($source in $expiredClaudeSources.Keys) {
+    $row = $expiredClaudeSources[$source]
+    Check "$source Claude weekly share and chart expire at one week while the last read remains known" (
+        $null -eq $row.weekly -and $null -eq $row.weeklyAll -and $null -eq $row.weeklyFable -and
+        $row.history -is [array] -and $row.history.Count -eq 0 -and $row.stale -and $row.lastRead -eq $now-604799) (
+        "weekly=$($row.weekly) hist=$($row.history.Count)")
 }
 $t = $rows | Where-Object id -eq 'beta'
 $next = @(Get-PantheonRows $seats $readings $rows $now $false | Where-Object id -eq 'beta')[0]

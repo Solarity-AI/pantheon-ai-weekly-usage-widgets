@@ -49,7 +49,7 @@ On a fresh clone in Windows, this draws the pill and the overview with sample re
 To save the current pill and overview without opening the widget, run this in Windows PowerShell. It collects readings once, follows the Windows theme and writes `pill.png` and `overview.png` to the folder you choose. The overview uses the work area of the primary monitor.
 
 ```powershell
-& "$env:LOCALAPPDATA\PantheonWidget\pantheon-widget.ps1" -Snapshot ".\Pantheon snapshots"
+powershell -NoProfile -STA -ExecutionPolicy Bypass -File "$env:LOCALAPPDATA\PantheonWidget\pantheon-widget.ps1" -Snapshot ".\Pantheon snapshots"
 ```
 
 ## Requirements
@@ -103,7 +103,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "$env:LOCALAPPDATA\ClaudeUsa
 
 - Pantheon's collector (`pantheon-usage.ps1`) runs in a hidden PowerShell process every minute. It reads the seat registry from Company Dashboard and asks Olympus (`olympus_ai_usage`, read-only) for the latest quota readings. It never connects to the individual machines.
 - The Olympus token goes only to Olympus and the score token only to Company Dashboard. Neither is logged, cached in plain text or passed on a command line.
-- Local files live in `%LOCALAPPDATA%\PantheonWidget`: `settings.json`, `history.json` (the readings that drive the weekly history and pace), `alerts.json` and `widget.log`.
+- Local files live in `%LOCALAPPDATA%\PantheonWidget`: `settings.json`, `seat-readings.json` (cached Olympus readings and weekly history), `seat-registry.json`, `day-scores.json`, `alerts.json`, `olympus-token.dpapi`, `day-scores-token.dpapi`, and `widget.log`.
 - The pace compares each account's use with even use over the week and says when the allowance runs out at the current speed. It is an estimate from the readings, not an official forecast.
 
 ## Troubleshooting

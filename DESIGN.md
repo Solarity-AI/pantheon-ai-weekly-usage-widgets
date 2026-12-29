@@ -38,10 +38,10 @@ taskbar, a card that opens on a click (never on hover) and closes on the next cl
 
 Pantheon’s Windows overview and seat detail fill the monitor’s work area above the taskbar. The overview is a list of
 seats, highest weekly usage first, with 10 columns. Account, Weekly, Resets, Last 6 h and Last 24 h
-come first, followed by Runs out, Before reset, 5-hour, Score and Reset.
+come first, followed by Runs out (2 h), Before reset, 5-hour (or Session when a seat uses another session duration), Score and Reset credits.
 
-The account column fits the longest account name (plus its 10 DIP dot and 18 screen pixels of room) and wraps long sub-lines cleanly underneath without truncation, freeing width for the remaining columns — giving Reset priority room first. Each value column fits
-its widest value or header (Reset keeps a 54 DIP minimum box), with both aligned on the right. The columns share the remaining space evenly
+The account column fits the longest account name (plus its 10 DIP dot and 18 screen pixels of room) and wraps long sub-lines cleanly underneath without truncation, freeing width for the remaining columns — giving Reset credits priority room first. Each value column fits
+its widest value or header (Reset credits keeps a 54 DIP minimum box), with both aligned on the right. The columns share the remaining space evenly
 between the value blocks, up to 160 screen pixels between neighbours. The arrow uses any space left over
 and ends at the right edge. The rows’ rules fill the card from edge to edge with at most 48 screen pixels
 of outer margin (about 22 on both sides from the card’s padding and hairline). The title row and footer share the list's edges. From a 760 DIP
@@ -141,11 +141,10 @@ level ramp); a design pass never turns them neutral or grey, even for a "colour 
   line, the bar 0.4 DIP under the share, as HW draws them) fit the 31 DIP inside the 34 DIP pill's rim, centred and
   lifted 0.35 DIP to HW's place; the label is drawn 1.4 DIP higher (WPF sets small caps lower in their line than
   GDI+), so the caps, digits and bar sit within 1 px of HW's at 100 % and 150 %. A cell is at least HW's 44 DIP (38 compact) and grows only to fit its full name, with
-  4 DIP on both sides of the text so a name never touches a hairline; a 1 DIP hairline 15 DIP tall, inset from the rim
+  5 DIP on both sides of the text so a name never touches a hairline; a 1 DIP hairline 15 DIP tall, inset from the rim
   as on the HW pill, sits between cells. The pill shows the weekly share only. An Antigravity seat's 2 pool columns
-share its cell, 2 DIP in from each side of their column, so each pool's bar sits 8 DIP from the cell's edge and
-from the other pool's bar.
-- **No progress bars** in the overview (owner rule): the HW card’s bars are not copied.
+share its cell, inset so each pool's bar sits 8 DIP from the cell's outer edge and 6 DIP from the other pool's bar.
+- **No progress bars** in the overview or seat detail limits (owner rule): the HW card’s bars are not copied.
 
 ## Tokens
 
@@ -162,21 +161,19 @@ Colours are roles in `$script:Themes` in `pantheon-widget\pantheon-widget.ps1`.
 
 | Widget | Accent | Used for |
 | --- | --- | --- |
-| Pantheon | #55B9C9 | card mark, pill dot, section headers, reset marker |
+| Pantheon | #55B9C9 | section headers, links, reset marker (card mark uses the `#22D3EE → #34D399` gradient) |
 
 - **Accent as text:** section titles use the accent mixed toward white (dark) or black (light) until it reaches 5:1
   against the card (`Get-AccentText`); a test checks accents reach 4.5:1 on both themes.
 - **Section headers (Windows):** a plain sentence-case label in the accent text (4.5:1 or more) over a 1-DIP hairline,
   no band, so the numbers under it lead (`Set-SectionHeader`). The text's contrast is still
   computed against the old band colour (`Get-HeaderTint`), which keeps it at 4.5:1 or more on the card too.
-- **Hero verdict (Windows):** beside the share used, the pace status of the limit it shows ("On pace", "Too fast") in a
-  capsule with that pace box's colours, 17 DIP semibold; none for stale data.
 - **Chart scale (Windows):** "100%" at the top left and 25/50/75% over their gridlines; a dotted line marks now.
 - **Chart reset label:** above the plot, right-aligned over the reset line, never on the lines.
-- **Bars:** 8 DIP, a gradient within the level colour; the share used sits in a chip tinted with the level colour.
+- **Limit chips:** each limit's share used sits in a full-capsule chip tinted with its level colour (no progress bars in Pantheon's overview or seat detail).
 - **Never pink or magenta** (no #F472B6, #F43F5E, rose or fuchsia), and no purple-to-blue gradients.
-- **Type:** Segoe UI. Card title 20 DIP semibold (15 pt); share used 56 DIP; limit labels 16 DIP; body text at least
-  14.7 DIP (11 pt); section titles 14.7 DIP semibold, sentence case. Pill: the share 16 DIP, its sub-text 11 DIP.
-- **Shape:** card radius 12, padding 22 × 16, a soft shadow; pace boxes and the chart frame radius 8, section headers 6, chips a full capsule.
+- **Type:** Segoe UI Variable / Segoe UI. Card title 20 DIP bold; detail share used 56 DIP (34 DIP narrow); limit labels 16 DIP; body text at least
+  14 DIP (14.7 DIP desktop); section titles 14.7 DIP semibold, sentence case. Pill: label 8.6 DIP bold caps, weekly share 13 DIP bold.
+- **Shape:** card radius 16, padding 20 (16 × 14 narrow), a soft shadow; pace boxes and the chart frame radius 8, section headers 6, chips a full capsule.
 - **Contrast:** text at least 4.5:1 in both themes.
 - **Motion:** none.

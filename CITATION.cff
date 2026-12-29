@@ -1,6 +1,6 @@
 cff-version: 1.2.0
 message: "If you use this software, please cite it as below."
-title: "AI Weekly Usage Widgets"
+title: "Pantheon AI Weekly Usage Widget"
 type: software
 authors:
   - name: "Solarity AI LLC"
@@ -8,4 +8,4 @@ authors:
 repository-code: "https://github.com/Solarity-AI/pantheon-ai-weekly-usage-widgets"
 url: "https://solarity-ai.github.io/pantheon-ai-weekly-usage-widgets/"
 license-url: "https://github.com/Solarity-AI/pantheon-ai-weekly-usage-widgets/blob/main/LICENSE"
-abstract: "Taskbar, menu-bar and top-bar widgets that show how much of your weekly Claude, Codex and Antigravity plan usage is used, and when it runs out at your current pace."
+abstract: "Windows taskbar widget that shows the weekly usage of every Claude, Codex and Antigravity seat read from Olympus, with pace, run-out forecasts, and per-seat alerts."

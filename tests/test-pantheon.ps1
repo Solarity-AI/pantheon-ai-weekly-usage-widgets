@@ -44,6 +44,29 @@ $named = [pscustomobject]@{collector='Ancile';tool='claude';account='Sol';errorC
 $byRename = Get-PantheonSeatReadings $renameSeats @($teamOld, $named)
 Check 'a renamed quotas collector still reads its seat by its other name' ($byRename['team'].Count -eq 1 -and $byRename['team'][0].collector -eq 'Zeus Team') $byRename['team'].Count
 Check 'a reading Olympus names an account goes to the seat of that name, whichever collector read it' ($byRename['own'].Count -eq 1 -and $byRename['own'][0].collector -eq 'Ancile') $byRename['own'].Count
+$dupLabelRegistry = ConvertFrom-Json '{"accounts":[
+  {"id":"zeus-a","label":"Zeus","machines":["station"],"olympusCollectors":{"quotas":"station-a"},"provider":"anthropic"},
+  {"id":"zeus-b","label":"Zeus","machines":["east"],"olympusCollectors":{"quotas":"station-b"},"provider":"anthropic"},
+  {"id":"beta","label":"Beta","machines":["station"],"olympusCollectors":{"quotas":"station-a"},"provider":"openai"}]}'
+$dupLabelSeats = @(ConvertFrom-PantheonRegistry $dupLabelRegistry $machines)
+$dupReadings = @(
+    [pscustomobject]@{collector='station-a';tool='claude';account='Zeus';errorCode=$null},
+    [pscustomobject]@{collector='station-b';tool='claude';account='Zeus';errorCode=$null},
+    [pscustomobject]@{collector='station-a';tool='claude';account='Hermes';errorCode=$null},
+    [pscustomobject]@{collector='station-a';tool='codex';account='Beta';errorCode=$null},
+    [pscustomobject]@{collector='station-a';tool='codex';account='Hermes';errorCode=$null}
+)
+$byDup = Get-PantheonSeatReadings $dupLabelSeats $dupReadings
+Check 'same-tool seats sharing a label still match by collector when Olympus names the account' (
+    $byDup['zeus-a'].Count -eq 1 -and $byDup['zeus-a'][0].collector -eq 'station-a' -and
+    $byDup['zeus-b'].Count -eq 1 -and $byDup['zeus-b'][0].collector -eq 'station-b') "a=$($byDup['zeus-a'].Count) b=$($byDup['zeus-b'].Count)"
+Check 'a reading named for an unlisted account is skipped instead of matching a single-seat or shared-machine seat' (
+    $byDup['beta'].Count -eq 1 -and $byDup['beta'][0].account -eq 'Beta' -and
+    $byDup['zeus-a'].Count -eq 1 -and $byDup['zeus-a'][0].account -eq 'Zeus') "beta=$($byDup['beta'].Count) za=$($byDup['zeus-a'].Count)"
+$oldNamed = [pscustomobject]@{collector='Ancile';tool='claude';account='Zeus Team';errorCode=$null}
+$byOldNamed = Get-PantheonSeatReadings $renameSeats @($oldNamed)
+Check 'a reading naming a seat by its former quotas name still matches that seat' (
+    $byOldNamed['team'].Count -eq 1 -and $byOldNamed['team'][0].collector -eq 'Ancile') $byOldNamed['team'].Count
 
 function Window($name,$kind,$used) {
     [pscustomobject]@{name=$name;kind=$kind;usedPercent=$used;resetsAt=(At 7200)}

@@ -22,6 +22,17 @@ Check 'live registry joins machine labels and supports a new seat without a coll
 $invalid = $false
 try { $null = ConvertFrom-PantheonRegistry @{accounts=@($registry.accounts[0], $registry.accounts[0])} $null } catch { $invalid = $true }
 Check 'duplicate seat ids cannot alias histories and alerts' $invalid $invalid
+$partialRegistry = ConvertFrom-Json '{"accounts":[
+  {"id":"omitted","label":"Omitted","machines":["station"],"provider":"anthropic"},
+  {"id":"null-obj","label":"Null collectors","machines":["station"],"olympusCollectors":null,"provider":"openai"},
+  {"id":"null-other","label":"Null other names","machines":["station"],"olympusCollectors":{"quotas":"station-a","otherNames":null},"provider":"google"}]}'
+$partialSeats = @()
+$partialErr = ''
+try { $partialSeats = @(ConvertFrom-PantheonRegistry $partialRegistry $machines) } catch { $partialErr = $_.Exception.Message }
+Check 'a seat without olympusCollectors or with null otherNames loads instead of failing the whole registry' (
+    -not $partialErr -and $partialSeats.Count -eq 3 -and
+    $partialSeats[0].collectors.Count -eq 0 -and $partialSeats[1].collectors.Count -eq 0 -and
+    ($partialSeats[2].collectors -join ',') -eq 'station-a') "$partialErr ($($partialSeats.Count))"
 
 # Olympus renames a quotas collector (Zeus Team -> Zeus) and names each reading's AI account (owner, 2026-12-12).
 $renameRegistry = ConvertFrom-Json '{"accounts":[

@@ -123,11 +123,20 @@ function ConvertFrom-PantheonRegistry($Registry, $Machines) {
             foreach ($alias in $machine.formerCollectorNames) { if ($alias) { $alias } }
         }
         # A quotas collector renamed in Olympus (Zeus Team -> Zeus) keeps its other names in otherNames.quotas.
-        $other = $account.olympusCollectors.PSObject.Properties['otherNames']
-        $otherQuotas = if ($other -and $other.Value.PSObject.Properties['quotas']) { @($other.Value.quotas) } else { @() }
-        $collectors = @(@([string]$account.olympusCollectors.quotas) + $otherQuotas | Where-Object { $_ })
+        $oc = $account.olympusCollectors
+        $quotas = if ($null -ne $oc) { [string]$oc.quotas } else { '' }
+        $other = if ($null -ne $oc) {
+            if ($oc -is [Collections.IDictionary]) { $oc['otherNames'] }
+            elseif ($oc.PSObject.Properties['otherNames']) { $oc.otherNames }
+        }
+        $otherQuotas = if ($null -ne $other) {
+            if ($other -is [Collections.IDictionary]) { @($other['quotas']) }
+            elseif ($other.PSObject.Properties['quotas']) { @($other.quotas) }
+            else { @() }
+        } else { @() }
+        $collectors = @(@($quotas) + $otherQuotas | Where-Object { $_ })
         [pscustomobject]@{ id=$id; name=[string]$account.label; tool=$tool
-            collector=[string]$account.olympusCollectors.quotas; collectors=$collectors
+            collector=$quotas; collectors=$collectors
             machineCollectors=@($machineCollectors); machine=($names -join ', ') }
     }
 }

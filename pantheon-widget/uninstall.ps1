@@ -57,6 +57,16 @@ function Test-AppDataRedirected {
     finally { Remove-Item -LiteralPath $probe -Force -ErrorAction SilentlyContinue }
 }
 
+function Read-SharedText {
+    # The task's transcript keeps its log open for writing until it stops: read it with FileShare.ReadWrite
+    # (File.ReadAllText/ReadAllLines fail on Windows with "being used by another process"). Returns '' when unreadable.
+    param([string]$Path)
+    try {
+        $fs = New-Object IO.FileStream($Path, [IO.FileMode]::Open, [IO.FileAccess]::Read, ([IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete))
+        try { return (New-Object IO.StreamReader($fs)).ReadToEnd() } finally { $fs.Dispose() }
+    } catch { return '' }
+}
+
 if (-not $TaskLog -and (Test-AppDataRedirected)) {
     Say 'This shell runs in an app sandbox that redirects %LOCALAPPDATA%; re-running the uninstaller through Task Scheduler...'
     $log = Join-Path $env:USERPROFILE ('usage-widget-uninstall-{0}.log' -f [Guid]::NewGuid().ToString('N').Substring(0, 8))
@@ -73,12 +83,12 @@ if (-not $TaskLog -and (Test-AppDataRedirected)) {
         $deadline = [DateTime]::UtcNow.AddSeconds(90)
         while ([DateTime]::UtcNow -lt $deadline -and $null -eq $code) {
             Start-Sleep -Milliseconds 700
-            if (Test-Path -LiteralPath $log) { $m = [regex]::Match(([IO.File]::ReadAllText($log)), 'UNINSTALLER-EXIT:(\d+)'); if ($m.Success) { $code = [int]$m.Groups[1].Value } }
+            if (Test-Path -LiteralPath $log) { $m = [regex]::Match((Read-SharedText $log), 'UNINSTALLER-EXIT:(\d+)'); if ($m.Success) { $code = [int]$m.Groups[1].Value } }
         }
     } finally { try { Unregister-ScheduledTask -TaskName $task -Confirm:$false -ErrorAction Stop } catch { } }
     if (Test-Path -LiteralPath $log) {
         $stars = 0
-        foreach ($l in [IO.File]::ReadAllLines($log)) { if ($l -match '^\*{10}') { $stars++; continue }; if ($stars -eq 2 -and $l -notmatch '^(Transcript started|UNINSTALLER-EXIT:|PS>)') { Say $l } }
+        foreach ($l in ((Read-SharedText $log) -split "`r?`n")) { if ($l -match '^\*{10}') { $stars++; continue }; if ($stars -eq 2 -and $l -notmatch '^(Transcript started|UNINSTALLER-EXIT:|PS>)') { Say $l } }
         Remove-Item -LiteralPath $log -Force -ErrorAction SilentlyContinue
     }
     if ($null -eq $code) { Say 'FAIL: the uninstaller run through Task Scheduler did not finish in time.'; exit 1 }

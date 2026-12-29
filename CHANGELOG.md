@@ -4,6 +4,8 @@ Each release is listed here, newest first. The version is `$script:Version` in `
 
 ## Unreleased
 
+**Added (Windows):** Pantheon can now read its seat list directly from a local JSON file (`%LOCALAPPDATA%\PantheonWidget\seats.json`, `"seats_file"` in `settings.json`, or `PANTHEON_SEATS_FILE`) in standalone `{"seats":[...]}` / array or Company Dashboard `{"accounts":[...]}` format without GitHub CLI.
+
 **Fixed (Windows):** Pantheon seat details now balance both columns across 360, 1536, and 2560 px with identical dark/light chart heights, unclipped weekday axes, full-contrast Y-axis ticks, amber projected-exhaustion forecast legends, clean 360 px forecast wraps, and WCAG AA contrast on light green limit chips and dark token-setup buttons.
 
 **Fixed (Windows):** running `uninstall.ps1` from an app-sandboxed terminal no longer crashes with a file-in-use error while reading its Task Scheduler transcript log.

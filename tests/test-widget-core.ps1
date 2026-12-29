@@ -699,14 +699,16 @@ $rl2 = Update-SettingsFromFile
 $rl3 = Update-SettingsFromFile
 Check 'reload: a broken edit keeps the last good settings and says why, file left as is' ($rl2 -and $script:Settings.poll -eq 300 -and $script:SettingsError -match '^settings\.json could not be read: .*still using the last good settings' -and [IO.File]::ReadAllText($script:SettingsPath) -eq '{"v":2,"poll":' -and -not (Test-Path ($script:SettingsPath + '.corrupt'))) $script:SettingsError
 Check 'reload: a broken file is read again next round, logged once' (-not $rl3 -and $script:SettingsStamp -eq [DateTime]::MaxValue -and @(Get-Content (Join-Path $rlDir 'widget.log') -ErrorAction SilentlyContinue | Where-Object { $_ -match 'could not be read' }).Count -eq 1) "again=$rl3"
-Set-RlFile '{"v":2,"poll":60}'
+Set-RlFile '{"v":2,"poll":60,"seats_file":" team-seats.json "}'
 $rl4 = Update-SettingsFromFile
 Check 'reload: fixing the file clears the message and applies it' ($rl4 -and $script:SettingsError -eq '' -and $script:Settings.poll -eq 60 -and $script:PollTimer.Interval.TotalSeconds -eq 60) "err=$($script:SettingsError)"
 Set-RlFile '{oops'
 [void](Update-SettingsFromFile)
 Save-Settings
 $rl5 = Update-SettingsFromFile
-Check 'reload: a menu change over a broken file keeps it as .corrupt and is not reloaded as an edit' ((Test-Path ($script:SettingsPath + '.corrupt')) -and $script:SettingsError -eq '' -and -not $rl5 -and ((Get-Content $script:SettingsPath -Raw | ConvertFrom-Json).poll -eq 60)) "reloaded=$rl5"
+$savedJson = Get-Content $script:SettingsPath -Raw | ConvertFrom-Json
+Check 'reload: a menu change over a broken file keeps it as .corrupt and is not reloaded as an edit' ((Test-Path ($script:SettingsPath + '.corrupt')) -and $script:SettingsError -eq '' -and -not $rl5 -and ($savedJson.poll -eq 60)) "reloaded=$rl5"
+Check 'settings: configured seats_file is trimmed and preserved across Save-Settings' ($savedJson.seats_file -eq 'team-seats.json') "$($savedJson.seats_file)"
 $script:AppDir = $saveAppDir; $script:LogPath = Join-Path $Root 'widget.log'
 Remove-Item function:Update-Placement
 

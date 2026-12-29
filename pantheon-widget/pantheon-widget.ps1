@@ -887,7 +887,7 @@ function ConvertTo-Settings {
     # A hand-edited or damaged value (text where a number belongs, a far-future snooze) never throws: it falls back.
     param($Json, [int]$DefaultPoll = 60, $Now = [DateTime]::UtcNow)
     $s = @{ placement = 'auto'; x = $null; y = $null; poll = $DefaultPoll; pill = 'countdown'; compact = $false; details = $false
-            alerts = $true; alert_at = @(25, 10); alert_runout = $true; all_taskbars = $true; snooze_until = 0.0; v = 2 }
+            alerts = $true; alert_at = @(25, 10); alert_runout = $true; all_taskbars = $true; snooze_until = 0.0; seats_file = ''; v = 2 }
     if ($null -eq $Json -or $Json -isnot [pscustomobject]) { return $s }
     $num = {
         param($v)
@@ -910,6 +910,7 @@ function ConvertTo-Settings {
     $sn = & $num $Json.snooze_until
     if ($null -ne $sn -and $sn -gt 0 -and $sn -le (ConvertTo-Unix (ConvertTo-UtcTime $Now)) + 8 * 86400) { $s.snooze_until = $sn }
     foreach ($b in 'compact', 'details', 'alerts', 'alert_runout', 'all_taskbars') { if ($Json.$b -is [bool]) { $s[$b] = $Json.$b } }
+    if ($null -ne $Json.PSObject.Properties['seats_file'] -and $Json.seats_file -is [string]) { $s.seats_file = $Json.seats_file.Trim() }
     # Property test, not "$null -ne": an empty list (every threshold unchecked) must stay empty.
     if ($null -ne $Json.PSObject.Properties['alert_at']) {
         $s.alert_at = @(@($Json.alert_at) | ForEach-Object { & $num $_ } | Where-Object { $null -ne $_ -and @(50, 25, 10, 5) -contains $_ } | ForEach-Object { [int]$_ } | Sort-Object -Descending -Unique)
@@ -1027,6 +1028,7 @@ function Save-Settings {
         $s = $script:Settings
         $o = [ordered]@{ v = 2; placement = $s.placement; x = $s.x; y = $s.y; poll = $s.poll; pill = $s.pill; compact = $s.compact; details = [bool]$s.details
                          alerts = $s.alerts; alert_at = @($s.alert_at); alert_runout = $s.alert_runout; all_taskbars = $s.all_taskbars; snooze_until = [long]$s.snooze_until }
+        if ($s.seats_file) { $o['seats_file'] = $s.seats_file }
         # A hand edit that could not be read is kept as settings.json.corrupt before the menu's change replaces it.
         if ($script:SettingsError) { Save-CorruptCopy $script:SettingsPath; $script:SettingsError = '' }
         Write-AtomicText $script:SettingsPath (ConvertTo-Json -InputObject $o)

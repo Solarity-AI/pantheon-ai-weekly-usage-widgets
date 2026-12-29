@@ -11,7 +11,6 @@
         'PSReviewUnusedParameter',
         'PSUseSingularNouns',
         'PSAvoidOverwritingBuiltInCmdlets',
-        'PSAvoidAssignmentToAutomaticVariable',
-        'PSAvoidUsingPlainTextForPassword'
+        'PSAvoidAssignmentToAutomaticVariable'
     )
 }

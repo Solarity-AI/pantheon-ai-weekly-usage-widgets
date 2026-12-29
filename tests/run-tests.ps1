@@ -80,6 +80,8 @@ if ($ciYml -notmatch 'actions/cache@' -or $ciYml -notmatch 'PSScriptAnalyzer') {
 if ($ciYml -notmatch 'card-sizes\.txt' -or $ciYml -notmatch 'CLIPPED') { Write-Host 'FAIL CI workflow: --render step must fail when card-sizes.txt reports CLIPPED (#654)'; $fail++ } else { Write-Host 'CI render clip gate OK (fails on CLIPPED)' }
 $floatingWin = @('ci.yml', 'release.yml', 'render.yml' | Where-Object { [IO.File]::ReadAllText((Join-Path $root ".github\workflows\$_")) -match 'runs-on:\s*windows-latest\b' })
 if ($floatingWin.Count -gt 0) { Write-Host "FAIL workflows must pin a named Windows image instead of windows-latest (#683): $($floatingWin -join ', ')"; $fail++ } else { Write-Host 'Windows runner images OK (named image pinned)' }
+$pssaCfg = [IO.File]::ReadAllText((Join-Path $root 'PSScriptAnalyzerSettings.psd1'))
+if ($pssaCfg -match 'PSAvoidUsingPlainTextForPassword') { Write-Host 'FAIL PSScriptAnalyzerSettings.psd1 must not globally exclude PSAvoidUsingPlainTextForPassword (#668)'; $fail++ } else { Write-Host 'Lint security rule OK (PSAvoidUsingPlainTextForPassword active)' }
 # Times on the card and in alerts are 24-hour with English day names. Culture-dependent time formats mix
 # "2:00 PM" or "Sa" into that text (QA-02), so no Windows script may use them.
 $cultureTimes = @(Get-ChildItem -Path $root -Recurse -Filter *.ps1 | Where-Object { $_.FullName -notmatch '\\(tests|dist)\\' } |

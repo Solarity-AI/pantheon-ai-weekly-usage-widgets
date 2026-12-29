@@ -129,6 +129,12 @@ foreach ($width in 360, 1536, 2560) {
             $fcSwatch = if ($legendRuns.Count -ge 6) { $legendRuns[4].Foreground } else { $null }
             Check "projected exhaustion chart forecast legend uses amber rather than red on Pantheon at $width px (#576)" (
                 $fcSwatch -eq $frame.amber -and $fcSwatch -ne $theme.redB) ([string]$fcSwatch)
+            $yTicks = @($script:UI.Chart.Children | Where-Object { $_ -is [Windows.Controls.TextBlock] })
+            $yTops = @($yTicks | ForEach-Object { [Windows.Controls.Canvas]::GetTop($_) })
+            $ySpaced = ($yTicks.Count -eq 4) -and ($yTops[1] - $yTops[0] -ge 14) -and ($yTops[2] - $yTops[1] -ge 14) -and ($yTops[3] - $yTops[2] -ge 14)
+            $yFullOpacity = @($yTicks | Where-Object { $_.Opacity -lt 0.99 }).Count -eq 0
+            Check "chart shows all 4 Y-axis labels (100/75/50/25%) at full contrast without overlap at $width px (#572)" (
+                $ySpaced -and $yFullOpacity) ("count=$($yTicks.Count) tops=" + ($yTops -join ','))
             $darkChartH = $script:ChartH
             $script:ForceTheme = 'light'; $lightTheme = Get-ThemeBrushes
             $script:UI.Rows.Children.Clear(); $script:UI.HeroLines.Children.Clear(); $script:UI.PaceLines.Children.Clear()

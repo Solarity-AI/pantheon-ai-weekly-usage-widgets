@@ -954,22 +954,39 @@ function Add-PantheonUnavailableLimitRow {
     [void]$script:UI.Rows.Children.Add($panel)
 }
 
-function Measure-PantheonDetailTree {
-    # Invalidates the logical subtree and measures from Card.Child at exact scaled inner bounds so dark (first pass) and light match.
-    param([double]$Width, [double]$Height, [double]$Scale = 1.0)
+function Reset-PantheonMeasure {
+    # Invalidates both logical and visual subtrees (including ScrollViewer's ScrollContentPresenter) and ancestors.
     $root = $script:UI.Card.Child
+    $seen = New-Object 'System.Collections.Generic.HashSet[object]'
     $stack = New-Object System.Collections.Stack
     $stack.Push($root)
     while ($stack.Count -gt 0) {
         $e = $stack.Pop()
-        if ($e -is [Windows.UIElement]) { $e.InvalidateMeasure() }
+        if ($null -eq $e -or -not $seen.Add($e)) { continue }
+        if ($e -is [Windows.UIElement]) { $e.InvalidateMeasure(); $e.InvalidateArrange() }
+        if ($e -is [Windows.Media.Visual]) {
+            for ($i = 0; $i -lt [Windows.Media.VisualTreeHelper]::GetChildrenCount($e); $i++) {
+                $stack.Push([Windows.Media.VisualTreeHelper]::GetChild($e, $i))
+            }
+        }
         if ($e -is [Windows.DependencyObject]) {
             foreach ($child in [Windows.LogicalTreeHelper]::GetChildren($e)) {
                 if ($child -is [Windows.DependencyObject]) { $stack.Push($child) }
             }
         }
     }
-    $root.Measure([Windows.Size]::new($Width * $Scale, $Height * $Scale))
+    if ($root -is [Windows.Media.Visual]) {
+        for ($up = [Windows.Media.VisualTreeHelper]::GetParent($root); $null -ne $up; $up = [Windows.Media.VisualTreeHelper]::GetParent($up)) {
+            if ($up -is [Windows.UIElement]) { $up.InvalidateMeasure(); $up.InvalidateArrange() }
+        }
+    }
+}
+
+function Measure-PantheonDetailTree {
+    # Invalidates the full subtree and measures from Card.Child at exact scaled inner bounds so dark (first pass) and light match.
+    param([double]$Width, [double]$Height, [double]$Scale = 1.0)
+    Reset-PantheonMeasure
+    $script:UI.Card.Child.Measure([Windows.Size]::new($Width * $Scale, $Height * $Scale))
 }
 
 function Show-PantheonDetail {
@@ -1081,7 +1098,7 @@ function Show-PantheonDetail {
     [void]$ui.HeroLines.Children.Add($caption)
     $detail = New-TextBlock $forecast.detail 16 $T.fgB
     $detail.Name = 'ForecastDetail'; $detail.Margin = '0,0,0,2'
-    if ($narrow) { $detail.HorizontalAlignment = 'Left'; $detail.MaxWidth = [Math]::Min(218, $script:ChartW) }
+    if ($narrow) { $detail.HorizontalAlignment = 'Left'; $detail.MaxWidth = [Math]::Min(165, $script:ChartW) }
     [void]$ui.HeroLines.Children.Add($detail)
     $rrParts = Get-PantheonRedeemableResetParts $Seat.redeemableResets
     $rrColW = if ($narrow) { $innerWidth - 9 } else { $script:ChartW }
@@ -1201,7 +1218,7 @@ function Show-PantheonDetail {
     if ($narrow) {
         $leftH = $ui.LeftCol.DesiredSize.Height
         # Fit the full chart and weekday labels above the fold on 360 px (#572).
-        $script:ChartH = [Math]::Max(96, [Math]::Min(166, [Math]::Floor($availH - $leftH - 122)))
+        $script:ChartH = [Math]::Max(96, [Math]::Min(166, [Math]::Floor($availH - $leftH - 126)))
     } elseif ($script:CardLayout.columns -eq 2) {
         # Trim trailing Pace breakdown rows so desktop detail fits with zero sliced text and zero scrollbar (keeping >=2 rows for TC-280).
         while ($ui.PaceLines.Children.Count -gt 2 -and $ui.LeftCol.DesiredSize.Height -gt ($availH - 10)) {
@@ -1209,12 +1226,13 @@ function Show-PantheonDetail {
             Measure-PantheonDetailTree $innerWidth $innerHeight $scale
         }
         $limitsH = $ui.LimitsHeader.DesiredSize.Height + $ui.Rows.DesiredSize.Height
-        # Fill the right column cleanly while leaving >=24 DIP below ChartDays so weekday labels stay visible without scrolling.
-        $plotHeight = [Math]::Floor($availH - $limitsH - 137)
+        # Fill the right column cleanly while leaving >=26 DIP below ChartDays so weekday labels stay visible without scrolling.
+        $plotHeight = [Math]::Floor($availH - $limitsH - 146)
         $script:ChartH = [Math]::Max($script:CardLayout.chart_min_height, [Math]::Min(540, $plotHeight))
     } else { $script:ChartH = $script:CardLayout.chart_height }
     $ui.Chart.Height = $script:ChartH
     Update-Chart (Get-ChartGeometry $weekly $samples $pace $Now ($script:ChartW - 2) $script:ChartH) $T $T[$ring + 'RingB'] $ring
+    Reset-PantheonMeasure
 }
 
 function Get-PantheonBottomFade {
@@ -1368,7 +1386,7 @@ function Update-PantheonView {
             $note = New-Object Windows.Controls.WrapPanel
             $problem.VerticalAlignment = 'Center'; $problem.Margin = '0,0,10,0'
             [void]$note.Children.Add($problem)
-            $action = New-PantheonAction (New-TextBlock 'Add Olympus token' 15 $T.accentTextB 'SemiBold') $T
+            $action = New-PantheonAction (New-TextBlock 'Add Olympus token' 15 $frame.fg 'SemiBold') $T
             $action.Padding = '10,4'; $action.BorderThickness = '1'; $action.Background = $T.headerTintB
             $action.add_Click({ Show-PantheonTokenDialog })
             [void]$note.Children.Add($action)
@@ -1382,7 +1400,7 @@ function Update-PantheonView {
         $text.VerticalAlignment = 'Center'; $text.Margin = '0,0,10,0'
         [void]$note.Children.Add($text)
         if ($Data.scoresStatus -in 'no_token','unauthorized') {
-            $action = New-PantheonAction (New-TextBlock 'Add score token' 15 $T.accentTextB 'SemiBold') $T
+            $action = New-PantheonAction (New-TextBlock 'Add score token' 15 $frame.fg 'SemiBold') $T
             $action.Padding = '10,4'; $action.BorderThickness = '1'; $action.Background = $T.headerTintB
             $action.add_Click({ Show-PantheonTokenDialog -Kind scores })
             [void]$note.Children.Add($action)
@@ -1661,9 +1679,11 @@ function Add-PantheonSetup {
     $body.Margin = '0,8,0,18'; [void]$panel.Children.Add($body)
     $actions = New-Object Windows.Controls.WrapPanel
     foreach ($label in 'Open token page', 'Add Olympus token') {
-        $action = New-PantheonAction (New-TextBlock $label 15 $T.accentTextB 'SemiBold') $T
+        $isPrimary = ($label -eq 'Add Olympus token')
+        $labelBrush = if ($isPrimary) { (Get-PantheonFrame $T.name).fg } else { $T.accentTextB }
+        $action = New-PantheonAction (New-TextBlock $label 15 $labelBrush 'SemiBold') $T
         $action.Padding = '12,7'; $action.Margin = '0,0,8,5'; $action.BorderThickness = '1'
-        if ($label -eq 'Open token page') { $action.add_Click({ Start-Process $script:UsageUrl }) }
+        if (-not $isPrimary) { $action.add_Click({ Start-Process $script:UsageUrl }) }
         else { $action.Background = $T.headerTintB; $action.add_Click({ Show-PantheonTokenDialog }) }
         [void]$actions.Children.Add($action)
     }

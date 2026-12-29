@@ -2396,7 +2396,7 @@ $script:CardXaml = @'
             <Border x:Name="ChartFrame" Margin="0,4,0,0" CornerRadius="8" BorderThickness="1" ClipToBounds="True" HorizontalAlignment="Left">
               <Canvas x:Name="Chart" Width="268" Height="110" ClipToBounds="True"/>
             </Border>
-            <Canvas x:Name="ChartDays" Height="22" HorizontalAlignment="Left" Width="270"/>
+            <Canvas x:Name="ChartDays" Height="26" HorizontalAlignment="Left" Width="270"/>
           </StackPanel>
         </StackPanel>
       </Grid>
@@ -3315,11 +3315,13 @@ function Update-Chart {
     }
     # The scale at the top left ("100%") and on the 25/50/75% gridlines, so a point on the line reads as a share.
     $topLabel = Format-QuotaPercent 100
-    foreach ($tk in @(@($topLabel, 2.0), @((Format-QuotaPercent 75), ($H * 0.25 - 18)), @((Format-QuotaPercent 50), ($H * 0.5 - 18)), @((Format-QuotaPercent 25), ($H * 0.75 - 18)))) {
-        if ([double]$tk[1] -lt 0) { continue }
-        if ($tk[0] -ne $topLabel -and [double]$tk[1] -lt 22) { continue }
-        $sc = New-TextBlock $tk[0] 13.5 $T.dimB
-        $sc.TextWrapping = 'NoWrap'; $sc.Opacity = 0.85
+    $y75 = [Math]::Max(16.0, $H * 0.25 - 17)
+    $y50 = [Math]::Max($y75 + 16.0, $H * 0.5 - 17)
+    $y25 = [Math]::Max($y50 + 16.0, $H * 0.75 - 17)
+    foreach ($tk in @(@($topLabel, 0.5), @((Format-QuotaPercent 75), $y75), @((Format-QuotaPercent 50), $y50), @((Format-QuotaPercent 25), $y25))) {
+        if ([double]$tk[1] -lt 0 -or [double]$tk[1] -gt ($H - 14)) { continue }
+        $sc = New-TextBlock $tk[0] 13 $T.dimB
+        $sc.TextWrapping = 'NoWrap'
         [Windows.Controls.Canvas]::SetLeft($sc, 5); [Windows.Controls.Canvas]::SetTop($sc, [double]$tk[1])
         [void]$ui.Chart.Children.Add($sc)
     }
@@ -3332,10 +3334,13 @@ function Update-Chart {
         $nl.StrokeDashArray = New-Object Windows.Media.DoubleCollection (, [double[]]@(1, 2))
         [void]$ui.Chart.Children.Add($nl)
     }
-    # Soft area under the "used" line, fading to transparent.
+    # Soft area under the "used" line, fading to transparent; keep near-100% points inset by dot radius so the curve meets the dot center cleanly.
+    $plotY = { param([double]$y) [Math]::Max(4.5, [Math]::Min($H - 4.5, $y)) }
+    $actualPts = @($Geo.actual | ForEach-Object { ,@([double]$_[0], (& $plotY ([double]$_[1]))) })
+    $forecastPts = if ($null -ne $Geo.forecast) { @($Geo.forecast | ForEach-Object { ,@([double]$_[0], (& $plotY ([double]$_[1]))) }) } else { $null }
     $lc = [Windows.Media.ColorConverter]::ConvertFromString($script:Themes[$T.name][$LevelKey + 'Hi'])
     $area = New-Object Windows.Shapes.Polygon
-    foreach ($pt in $Geo.actual) { [void]$area.Points.Add((New-Object Windows.Point([double]$pt[0], [double]$pt[1]))) }
+    foreach ($pt in $actualPts) { [void]$area.Points.Add((New-Object Windows.Point([double]$pt[0], [double]$pt[1]))) }
     [void]$area.Points.Add((New-Object Windows.Point([double]$Geo.now[0], $H)))
     [void]$area.Points.Add((New-Object Windows.Point(0, $H)))
     $fillG = New-Object Windows.Media.LinearGradientBrush
@@ -3348,11 +3353,12 @@ function Update-Chart {
     $fcBrush = $(if ($Geo.runs_out) {
         if ($script:ProductKey -eq 'pantheon') { (Get-PantheonFrame $T.name).amber } else { $T.redB }
     } else { $LevelBrush })
-    if ($null -ne $Geo.forecast) { [void]$ui.Chart.Children.Add((New-Polyline $Geo.forecast $fcBrush 1.6 $true)) }
-    [void]$ui.Chart.Children.Add((New-Polyline $Geo.actual $LevelBrush 2.2 $false))
+    if ($null -ne $forecastPts) { [void]$ui.Chart.Children.Add((New-Polyline $forecastPts $fcBrush 1.6 $true)) }
+    [void]$ui.Chart.Children.Add((New-Polyline $actualPts $LevelBrush 2.2 $false))
+    $dotY = & $plotY ([double]$Geo.now[1])
     $dot = New-Object Windows.Shapes.Ellipse
     $dot.Width = 9; $dot.Height = 9; $dot.Fill = $LevelBrush
-    [Windows.Controls.Canvas]::SetLeft($dot, [double]$Geo.now[0] - 4.5); [Windows.Controls.Canvas]::SetTop($dot, [Math]::Max(1.0, [Math]::Min($H - 10.0, [double]$Geo.now[1] - 4.5)))
+    [Windows.Controls.Canvas]::SetLeft($dot, [double]$Geo.now[0] - 4.5); [Windows.Controls.Canvas]::SetTop($dot, $dotY - 4.5)
     [void]$ui.Chart.Children.Add($dot)
     # Reset marker: an accent line on the right edge with "Reset" beside it.
     $rx = [Math]::Min($W - 1.5, [double]$Geo.reset_x)

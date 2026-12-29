@@ -292,7 +292,7 @@ Check 'card size: 2 columns from 760 zoomed DIP (836 DIP: 835 has 1, 837 has 2)'
 Check 'card zoom: the card is drawn zoom times larger (a LayoutTransform), the window is the zoomed card plus its 28 DIP margin' ($srcW -match '\$ui\.Card\.LayoutTransform = \$zt' -and $srcW -match '\$Window\.Width = \$Layout\.width \* \$Layout\.zoom \+ 28') ''
 Check 'card fit: the chart is never shorter than 90 DIP' ($srcW -match 'if \(\$h -lt \$lay\.chart_min_height\) \{ \$ui\.ChartPanel\.Visibility = ''Collapsed'' \}') ''
 Check 'card fit: fixed height (Card.Height, not a cap) and the chart grows into spare height' ($srcW -match '\$ui\.Card\.Height = \$Layout\.height' -and $srcW -match '\$step = \[Math\]::Floor\(-\$over \+ \[Math\]::Max\(0\.0, \$lr\)\)') ''
-Check 'card: starts non-clickable in XAML and enables hit testing only for Pantheon' ($script:CardXaml -match 'IsHitTestVisible="False"' -and $srcW -match "(?s)if \(\$script:ProductKey -eq 'pantheon'\) \{[^}]*\$card\.IsHitTestVisible = \$true") ''
+Check 'card: starts non-clickable in XAML and enables hit testing only for Pantheon' ($script:CardXaml -match 'IsHitTestVisible="False"' -and $srcW -match '(?s)if \(\$script:ProductKey -eq ''pantheon''\) \{[^}]*\$card\.IsHitTestVisible = \$true') ''
 
 # ---- accent text: every product accent stays readable on both themes (>= 4.5:1), never pink
 $acOk = $true; $acInfo = @()

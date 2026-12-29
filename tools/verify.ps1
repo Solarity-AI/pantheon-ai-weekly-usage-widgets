@@ -35,7 +35,7 @@ if (Get-Module -ListAvailable PSScriptAnalyzer) {
     Write-Host 'WARN lint skipped: PSScriptAnalyzer is not installed (Install-Module PSScriptAnalyzer -RequiredVersion 1.25.0 -Scope CurrentUser)'
 }
 # Privacy check: no tokens, Windows user folders or (with AIW_PRIVATE_WORDS set) private names in tracked files. Needs sh (Git for Windows).
-$shCmd = Get-Command sh -CommandType Application -ErrorAction SilentlyContinue
+$shCmd = Get-Command sh -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
 $sh = if ($shCmd) { $shCmd.Source } else { $null }
 if (-not $sh) { foreach ($c in @("$env:ProgramFiles\Git\bin\sh.exe", "${env:ProgramFiles(x86)}\Git\bin\sh.exe")) { if (Test-Path -LiteralPath $c) { $sh = $c; break } } }
 if ($sh) {

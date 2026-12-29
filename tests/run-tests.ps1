@@ -62,6 +62,10 @@ foreach ($page in @(@{ file = 'site\index.html'; base = 'site' }, @{ file = 'REA
     foreach ($r in $refs) { if (-not (Test-Path -LiteralPath (Join-Path (Join-Path $root $page.base) ([Uri]::UnescapeDataString($r))))) { $broken += "$($page.file) -> $r" } }
 }
 if ($broken.Count -gt 0) { $broken | ForEach-Object { Write-Host "FAIL missing link target: $_" }; $fail++ } else { Write-Host 'Links OK (website and README)' }
+$docImgFiles = @(Get-ChildItem -LiteralPath (Join-Path $root 'docs\images') -File -ErrorAction SilentlyContinue)
+$docImgBytes = ($docImgFiles | Measure-Object -Property Length -Sum).Sum
+$docImgOld = @($docImgFiles | Where-Object { $_.Name -match '^pantheon-\d+-\d+-|-(?:360|2560)\.png$' })
+if ($docImgOld.Count -gt 0 -or $docImgBytes -gt 5MB) { Write-Host ("FAIL docs/images has unused versioned or oversized screenshots ({0} files, {1:N1} MB)" -f $docImgFiles.Count, ($docImgBytes / 1MB)); $fail++ } else { Write-Host ("Docs images OK ({0} files, {1:N2} MB)" -f $docImgFiles.Count, ($docImgBytes / 1MB)) }
 $readmeText = [IO.File]::ReadAllText((Join-Path $root 'README.md'))
 if ($readmeText -notmatch 'usage service account') { Write-Host 'FAIL README.md must clearly state that live readings require a usage service account (#640)'; $fail++ } else { Write-Host 'README requirements OK (usage service account stated)' }
 $siteHtml = [IO.File]::ReadAllText((Join-Path $root 'site\index.html'))

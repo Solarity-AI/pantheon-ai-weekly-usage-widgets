@@ -73,9 +73,20 @@ foreach ($f in Get-ChildItem -Path $root -Recurse -Filter *.ps1 | Where-Object {
 # Every text file must be valid UTF-8 (#608): AGENTS.md carried a broken byte (0xC2 before a plain space instead of a
 # no-break space) from #560 on, which every reader and agent saw as "AIÂ Usage" or a replacement character.
 $textExt = @('.md', '.ps1', '.psd1', '.cs', '.sh', '.yml', '.yaml', '.html', '.css', '.js', '.json', '.txt', '.cmd', '.cff', '.xml', '.svg')
-foreach ($f in Get-ChildItem -Path $root -Recurse -File | Where-Object { $textExt -contains $_.Extension.ToLowerInvariant() -and $_.FullName.Substring($root.Length) -notmatch '^[\\/](\.git|dist|node_modules)[\\/]' }) {
+$textNames = @('.editorconfig', '.gitattributes')
+foreach ($f in Get-ChildItem -Path $root -Recurse -File | Where-Object { ($textExt -contains $_.Extension.ToLowerInvariant() -or $textNames -contains $_.Name) -and $_.FullName.Substring($root.Length) -notmatch '^[\\/](\.git|dist|node_modules)[\\/]' }) {
     try { [void]$strict.GetString([IO.File]::ReadAllBytes($f.FullName)) }
     catch { $failed += "$($f.FullName.Substring($root.Length + 1)): not valid UTF-8 ($($_.Exception.GetBaseException().Message))" }
+}
+$ecPath = Join-Path $root '.editorconfig'
+if (Test-Path -LiteralPath $ecPath) {
+    $ecText = [IO.File]::ReadAllText($ecPath)
+    if ($ecText -notmatch '(?ms)^\[\*\.ps1\]\s*\r?\n(?:[^\[]*\r?\n)*?charset\s*=\s*utf-8-bom\b') {
+        $failed += '.editorconfig: missing charset = utf-8-bom under [*.ps1]'
+    }
+    if ($ecText -notmatch '(?ms)^\[[^\]]*widget-release-update\.ps1[^\]]*\]\s*\r?\n(?:[^\[]*\r?\n)*?charset\s*=\s*utf-8\s*(?:\r?\n|$)') {
+        $failed += '.editorconfig: missing charset = utf-8 override for no-BOM widget-release-update scripts'
+    }
 }
 if ($stale.Count -gt 0) { $failed += "out of date (run tools\sync.ps1): $($stale -join ', ')" }
 if ($failed.Count -gt 0) { $failed | ForEach-Object { Write-Host "FAIL $_" }; exit 1 }

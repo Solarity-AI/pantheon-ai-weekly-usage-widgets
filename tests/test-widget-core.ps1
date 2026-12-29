@@ -700,7 +700,7 @@ $rl2 = Update-SettingsFromFile
 $rl3 = Update-SettingsFromFile
 Check 'reload: a broken edit keeps the last good settings and says why, file left as is' ($rl2 -and $script:Settings.poll -eq 300 -and $script:SettingsError -match '^settings\.json could not be read: .*still using the last good settings' -and [IO.File]::ReadAllText($script:SettingsPath) -eq '{"v":2,"poll":' -and -not (Test-Path ($script:SettingsPath + '.corrupt'))) $script:SettingsError
 Check 'reload: a broken file is read again next round, logged once' (-not $rl3 -and $script:SettingsStamp -eq [DateTime]::MaxValue -and @(Get-Content (Join-Path $rlDir 'widget.log') -ErrorAction SilentlyContinue | Where-Object { $_ -match 'could not be read' }).Count -eq 1) "again=$rl3"
-Set-RlFile '{"v":2,"poll":60,"olympus_url":" https://team.example.test/api/mcp ","dashboard_url":"https://dash.example.test/api/scores/today"}'
+Set-RlFile '{"v":2,"poll":60,"olympus_url":" https://team.example.test/api/mcp ","dashboard_url":"https://dash.example.test/api/scores/today","seats_file":" team-seats.json "}'
 $rl4 = Update-SettingsFromFile
 Check 'reload: fixing the file clears the message and applies it' ($rl4 -and $script:SettingsError -eq '' -and $script:Settings.poll -eq 60 -and $script:PollTimer.Interval.TotalSeconds -eq 60) "err=$($script:SettingsError)"
 $savedUsageUrl = $script:UsageUrl
@@ -710,12 +710,13 @@ Save-Settings
 $rl5 = Update-SettingsFromFile
 $savedJson = Get-Content $script:SettingsPath -Raw | ConvertFrom-Json
 Check 'reload: a menu change over a broken file keeps it as .corrupt and is not reloaded as an edit' ((Test-Path ($script:SettingsPath + '.corrupt')) -and $script:SettingsError -eq '' -and -not $rl5 -and ($savedJson.poll -eq 60)) "reloaded=$rl5"
-Check 'settings: custom olympus_url and dashboard_url survive Save-Settings and update the token-page origin' (
+Check 'settings: custom olympus_url, dashboard_url and seats_file survive Save-Settings and update the token-page origin' (
     $savedUsageUrl -eq 'https://team.example.test/#settings' -and
     $savedJson.olympus_url -eq 'https://team.example.test/api/mcp' -and
     $savedJson.dashboard_url -eq 'https://dash.example.test/api/scores/today' -and
+    $savedJson.seats_file -eq 'team-seats.json' -and
     (Get-UsagePageUrl 'http://remote.example.test/api/mcp' $script:DefaultUsageUrl) -eq $script:DefaultUsageUrl -and
-    (Get-UsagePageUrl 'http://localhost:8080/api/mcp' $script:DefaultUsageUrl) -eq 'http://localhost:8080/#settings') "$savedUsageUrl | $($savedJson.olympus_url)"
+    (Get-UsagePageUrl 'http://localhost:8080/api/mcp' $script:DefaultUsageUrl) -eq 'http://localhost:8080/#settings') "$savedUsageUrl | $($savedJson.olympus_url) | $($savedJson.seats_file)"
 $script:AppDir = $saveAppDir; $script:LogPath = Join-Path $Root 'widget.log'
 Remove-Item function:Update-Placement
 

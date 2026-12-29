@@ -141,10 +141,112 @@ function ConvertFrom-PantheonRegistry($Registry, $Machines) {
     }
 }
 
+# Parses a local JSON seat list without GitHub CLI. Accepts:
+# - Company Dashboard shape: {"accounts":[...], "machines":[...]} (machines optional)
+# - Standalone object shape: {"seats":[...], "machines":[...]} (tool/provider and name/label both accepted)
+# - Top-level JSON array:   [{"id":"alpha","name":"Alpha","tool":"claude","collector":"pc-1","machine":"Office"}]
+function ConvertFrom-PantheonSeatList($Raw) {
+    if ($null -eq $Raw) { throw 'Invalid local seat list file.' }
+    if ($Raw -isnot [array] -and $Raw.PSObject.Properties['accounts']) {
+        return @(ConvertFrom-PantheonRegistry $Raw $Raw)
+    }
+    $items = $null
+    $machinesList = @()
+    if ($Raw -is [array]) {
+        $items = @($Raw)
+    } elseif ($Raw.PSObject.Properties['seats'] -and $Raw.seats -is [array]) {
+        $items = @($Raw.seats)
+        if ($Raw.PSObject.Properties['machines'] -and $Raw.machines -is [array]) { $machinesList = @($Raw.machines) }
+    } else {
+        throw 'Invalid local seat list file.'
+    }
+    $toolMap = @{
+        claude = 'claude'; anthropic = 'claude'
+        codex = 'codex'; openai = 'codex'
+        antigravity = 'antigravity'; google = 'antigravity'
+        grok = 'grok'; xai = 'grok'
+    }
+    $machineById = @{}
+    foreach ($machine in $machinesList) {
+        if ($machine -and $machine.id) { $machineById[[string]$machine.id] = $machine }
+    }
+    $seen = @{}
+    foreach ($entry in $items) {
+        if ($null -eq $entry) { throw 'Invalid local seat entry.' }
+        $id = [string]$entry.id
+        $name = if ($entry.PSObject.Properties['label'] -and $entry.label) { ([string]$entry.label).Trim() }
+            elseif ($entry.PSObject.Properties['name'] -and $entry.name) { ([string]$entry.name).Trim() }
+            else { '' }
+        $rawTool = if ($entry.PSObject.Properties['tool'] -and $entry.tool) { ([string]$entry.tool).Trim().ToLowerInvariant() }
+            elseif ($entry.PSObject.Properties['provider'] -and $entry.provider) { ([string]$entry.provider).Trim().ToLowerInvariant() }
+            else { '' }
+        $tool = $toolMap[$rawTool]
+        if ($id -notmatch '^[a-z0-9]+(-[a-z0-9]+)*$' -or $seen.ContainsKey($id) -or -not $name -or -not $tool) {
+            throw 'Invalid local seat entry.'
+        }
+        $seen[$id] = $true
+        $oc = if ($entry.PSObject.Properties['olympusCollectors']) { $entry.olympusCollectors } else { $null }
+        $quotas = if ($null -ne $oc -and $oc.quotas) { [string]$oc.quotas }
+            elseif ($entry.PSObject.Properties['collector'] -and $entry.collector) { [string]$entry.collector }
+            else { '' }
+        $other = if ($null -ne $oc) {
+            if ($oc -is [Collections.IDictionary]) { $oc['otherNames'] }
+            elseif ($oc.PSObject.Properties['otherNames']) { $oc.otherNames }
+            else { $null }
+        } else { $null }
+        $otherQuotas = if ($null -ne $other) {
+            if ($other -is [Collections.IDictionary]) { @($other['quotas']) }
+            elseif ($other.PSObject.Properties['quotas']) { @($other.quotas) }
+            else { @() }
+        } else { @() }
+        $extraCollectors = if ($entry.PSObject.Properties['collectors'] -and $null -ne $entry.collectors) { @($entry.collectors) } else { @() }
+        $collectors = @(@($quotas) + $otherQuotas + $extraCollectors | Where-Object { $_ } | ForEach-Object { [string]$_ } | Select-Object -Unique)
+        if (-not $quotas -and $collectors.Count -gt 0) { $quotas = $collectors[0] }
+        $machineText = ''
+        $machineCollectors = @()
+        if ($entry.PSObject.Properties['machines'] -and $null -ne $entry.machines) {
+            $names = @(foreach ($key in @($entry.machines)) {
+                $machine = $machineById[[string]$key]
+                if ($machine -and $machine.name) { [string]$machine.name } elseif ($key) { [string]$key }
+            })
+            $machineText = $names -join ', '
+            $machineCollectors = @(foreach ($key in @($entry.machines)) {
+                $machine = $machineById[[string]$key]
+                if ($machine -and $machine.olympusCollector) { [string]$machine.olympusCollector }
+                if ($machine -and $machine.formerCollectorNames) {
+                    foreach ($alias in @($machine.formerCollectorNames)) { if ($alias) { [string]$alias } }
+                }
+            })
+        } elseif ($entry.PSObject.Properties['machine'] -and $entry.machine) {
+            $machineText = ([string]$entry.machine).Trim()
+        }
+        if ($entry.PSObject.Properties['machineCollectors'] -and $null -ne $entry.machineCollectors) {
+            $machineCollectors = @($machineCollectors + @($entry.machineCollectors | Where-Object { $_ } | ForEach-Object { [string]$_ }) | Select-Object -Unique)
+        }
+        [pscustomobject]@{
+            id = $id; name = $name; tool = $tool
+            collector = $quotas; collectors = @($collectors)
+            machineCollectors = @($machineCollectors); machine = $machineText
+        }
+    }
+}
+
 function Read-PantheonCache($Path) {
     if ([IO.File]::Exists($Path)) {
         try { return (ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($Path))) } catch { return $null }
     }
+}
+
+function Read-PantheonJsonValue($Path) {
+    if (-not [IO.File]::Exists($Path)) { return $null }
+    try {
+        $text = [IO.File]::ReadAllText($Path, [Text.Encoding]::UTF8)
+        if ($text.TrimStart().StartsWith('[')) {
+            $wrapped = ConvertFrom-Json -InputObject ('{"items":' + $text + '}')
+            return ,@($wrapped.items)
+        }
+        return (ConvertFrom-Json -InputObject $text)
+    } catch { return $null }
 }
 
 function Write-PantheonCache($Path, $Value) {
@@ -177,9 +279,38 @@ function Read-PantheonRegistryFile($GitHubCli, [ValidateSet('accounts.json','mac
     } finally { $process.Dispose() }
 }
 
+function Get-PantheonExplicitSeatsFile($Folder) {
+    $rawPath = ''
+    if (-not [string]::IsNullOrWhiteSpace($env:PANTHEON_SEATS_FILE)) {
+        $rawPath = $env:PANTHEON_SEATS_FILE.Trim()
+    } else {
+        $settings = Read-PantheonCache (Join-Path $Folder 'settings.json')
+        if ($settings -and $settings.PSObject.Properties['seats_file'] -and $null -ne $settings.seats_file) {
+            if ($settings.seats_file -isnot [string]) { return @{ configured = $true; path = '' } }
+            $rawPath = $settings.seats_file.Trim()
+        }
+    }
+    if (-not $rawPath) { return @{ configured = $false; path = '' } }
+    if (-not [IO.Path]::IsPathRooted($rawPath)) { $rawPath = Join-Path $Folder $rawPath }
+    return @{ configured = $true; path = $rawPath }
+}
+
 function Get-PantheonRegistry($Folder, [bool]$Refresh) {
     $cacheFile = Join-Path $Folder 'seat-registry.json'
     $cached = Read-PantheonCache $cacheFile
+    $explicitFile = Get-PantheonExplicitSeatsFile $Folder
+    if ($explicitFile.configured) {
+        try {
+            if (-not $explicitFile.path) { throw 'Invalid seats_file setting.' }
+            $raw = Read-PantheonJsonValue $explicitFile.path
+            $seats = @(ConvertFrom-PantheonSeatList $raw)
+            Write-PantheonCache $cacheFile @{ seats=$seats }
+            return $seats
+        } catch {
+            if ($null -ne $cached.seats) { return $cached.seats }
+            throw 'Could not read the local seat list file configured in seats_file or PANTHEON_SEATS_FILE.'
+        }
+    }
     # Also supports a checked-out registry synchronized by the owner. Never send an Olympus token to GitHub.
     if ($env:PANTHEON_REGISTRY_DIR) {
         try {
@@ -193,6 +324,18 @@ function Get-PantheonRegistry($Folder, [bool]$Refresh) {
             throw
         }
     }
+    $localFile = Join-Path $Folder 'seats.json'
+    if ([IO.File]::Exists($localFile)) {
+        try {
+            $raw = Read-PantheonJsonValue $localFile
+            $seats = @(ConvertFrom-PantheonSeatList $raw)
+            Write-PantheonCache $cacheFile @{ seats=$seats }
+            return $seats
+        } catch {
+            if ($null -ne $cached.seats) { return $cached.seats }
+            throw 'Could not read seats.json. Fix the JSON format or remove it to use another seat source.'
+        }
+    }
     if ($null -ne $cached.seats -and -not $Refresh -and
             [IO.File]::GetLastWriteTimeUtc($cacheFile) -gt [DateTime]::UtcNow.AddMinutes(-30)) { return $cached.seats }
     try {
@@ -204,7 +347,7 @@ function Get-PantheonRegistry($Folder, [bool]$Refresh) {
         return $seats
     } catch {
         if ($null -ne $cached.seats) { return $cached.seats }
-        throw 'Sign in to GitHub CLI with access to Company Dashboard, or set PANTHEON_REGISTRY_DIR to a local Company Dashboard checkout.'
+        throw 'Create seats.json in %LOCALAPPDATA%\PantheonWidget (or set seats_file in settings.json), sign in to GitHub CLI with access to Company Dashboard, or set PANTHEON_REGISTRY_DIR.'
     }
 }
 
@@ -721,7 +864,7 @@ function Get-PantheonSnapshot([bool]$Refresh) {
     try { $seats = @(Get-PantheonRegistry $folder $Refresh) }
     catch {
         Write-PantheonWarn 'registry' $_
-        $state.status = 'error'; $state.message = 'Seat registry unavailable. Sign in to GitHub CLI with access to Company Dashboard, or set PANTHEON_REGISTRY_DIR to its local checkout.'
+        $state.status = 'error'; $state.message = 'Seat list unavailable. Add seats.json in %LOCALAPPDATA%\PantheonWidget (or set seats_file in settings.json), sign in to GitHub CLI, or set PANTHEON_REGISTRY_DIR.'
         return $state
     }
     $endpoints = Get-PantheonEndpoints $folder

@@ -55,7 +55,7 @@ powershell -NoProfile -STA -ExecutionPolicy Bypass -File "$env:LOCALAPPDATA\Pant
 ## Requirements
 
 - Windows 11, with the built-in **Windows PowerShell 5.1**. Windows 10 has it too, but no test run there is recorded yet. Nothing to install, no admin rights.
-- GitHub CLI signed in with read access to Company Dashboard (the seat registry), or a local checkout named by the `PANTHEON_REGISTRY_DIR` environment variable.
+- Seat list: drop a local `seats.json` in `%LOCALAPPDATA%\PantheonWidget` (or point `"seats_file"` in `settings.json` or `PANTHEON_SEATS_FILE` at a JSON file with `{"seats":[{"id":"alpha","name":"Alpha","tool":"claude","collector":"pc-1","machine":"Office"}]}` or Company Dashboard's `{"accounts":[...]}` format) — no GitHub CLI required. Teams using Company Dashboard can still use GitHub CLI or `PANTHEON_REGISTRY_DIR`.
 - An Olympus token: open the token page from the widget and create a token in Olympus Settings → AI tool access with only the `olympus.read` permission, then paste it into the widget. Windows encrypts the saved token for the signed-in user.
 - Optional, for today's scores: right-click the pill, choose *Set dashboard score token...* and paste the Company Dashboard score token. It is stored the same way, in its own file, and is sent only to Company Dashboard.
 - Optional, for self-hosted services: set `"olympus_url"` and/or `"dashboard_url"` in `%LOCALAPPDATA%\PantheonWidget\settings.json` (or `PANTHEON_OLYMPUS_URL` / `PANTHEON_DASHBOARD_URL`) to point Pantheon at your team's own `https://` (or `http://localhost`) endpoints. Invalid or non-HTTPS remote addresses fail closed without sending tokens.

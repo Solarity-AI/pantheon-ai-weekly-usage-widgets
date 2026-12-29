@@ -350,6 +350,49 @@ $readings[1].observedAt = 'unreadable-time'
 $readings[1].windows[0].usedPercent = 60
 $badClock = @(Get-PantheonRows $seats $readings @() $now $false | Where-Object id -eq 'beta')[0]
 Check 'a recent upload cannot turn an invalid observation timestamp into fresh usage' ($badClock.stale -and $null -eq $badClock.weekly) $badClock.stale
+$locFolder = Join-Path $Root ('local-seats-' + [Guid]::NewGuid().ToString('n'))
+[void][IO.Directory]::CreateDirectory($locFolder)
+$savedRegDir = $env:PANTHEON_REGISTRY_DIR; $savedSeatsEnv = $env:PANTHEON_SEATS_FILE
+try {
+    $env:PANTHEON_REGISTRY_DIR = ''; $env:PANTHEON_SEATS_FILE = ''
+    $locRes = & {
+        $script:ghTried = 0
+        function Get-Command([string]$Name, $ErrorAction) {
+            if ($Name -eq 'gh.exe') { $script:ghTried++; throw 'gh not installed' }
+            Microsoft.PowerShell.Core\Get-Command -Name $Name -ErrorAction $ErrorAction
+        }
+        [IO.File]::WriteAllText((Join-Path $locFolder 'seats.json'), '{"seats":[{"id":"alpha","name":"Alpha","tool":"claude","collector":"pc-1","collectors":["pc-old"],"machine":"Desk"},{"id":"kronos","label":"Kronos","provider":"xai","machines":["m1"]}],"machines":[{"id":"m1","name":"Lab","olympusCollector":"lab-box"}]}')
+        $fromDefault = @(Get-PantheonRegistry $locFolder $true)
+        [IO.File]::WriteAllText((Join-Path $locFolder 'solo.json'), '[{"id":"solo","name":"Solo","tool":"codex","collector":"laptop","machine":"Laptop"}]')
+        Write-PantheonCache (Join-Path $locFolder 'settings.json') @{ seats_file = 'solo.json' }
+        $fromSetting = @(Get-PantheonRegistry $locFolder $true)
+        $combinedPath = Join-Path $locFolder 'combined.json'
+        [IO.File]::WriteAllText($combinedPath, '{"accounts":[{"id":"team","label":"Team","provider":"google","machines":["m1"],"olympusCollectors":{"quotas":"q1"}}],"machines":[{"id":"m1","name":"Main","olympusCollector":"main-c"}]}')
+        $env:PANTHEON_SEATS_FILE = $combinedPath
+        $fromEnv = @(Get-PantheonRegistry $locFolder $true)
+        $badDir = Join-Path $Root ('local-seats-bad-' + [Guid]::NewGuid().ToString('n'))
+        [void][IO.Directory]::CreateDirectory($badDir)
+        $badPath = Join-Path $badDir 'bad.json'
+        [IO.File]::WriteAllText($badPath, '{"seats":[{"id":"dup","name":"A","tool":"claude"},{"id":"dup","name":"B","tool":"codex"}]}')
+        $env:PANTHEON_SEATS_FILE = $badPath
+        $dupErr = ''
+        try { $null = Get-PantheonRegistry $badDir $true } catch { $dupErr = $_.Exception.Message }
+        @{ def=$fromDefault; set=$fromSetting; env=$fromEnv; dupErr=$dupErr; ghTried=$script:ghTried }
+    }
+    Check 'local seats.json loads standalone seats without GitHub CLI' (
+        $locRes.ghTried -eq 0 -and $locRes.def.Count -eq 2 -and $locRes.def[0].id -eq 'alpha' -and
+        $locRes.def[0].tool -eq 'claude' -and ($locRes.def[0].collectors -join ',') -eq 'pc-1,pc-old' -and
+        $locRes.def[0].machine -eq 'Desk' -and $locRes.def[1].tool -eq 'grok' -and
+        $locRes.def[1].machine -eq 'Lab' -and ($locRes.def[1].machineCollectors -join ',') -eq 'lab-box') "gh=$($locRes.ghTried) n=$($locRes.def.Count)"
+    Check 'seats_file in settings.json loads a 1-seat top-level JSON array and PANTHEON_SEATS_FILE loads accounts+machines' (
+        $locRes.ghTried -eq 0 -and $locRes.set.Count -eq 1 -and $locRes.set[0].id -eq 'solo' -and $locRes.set[0].tool -eq 'codex' -and
+        $locRes.env.Count -eq 1 -and $locRes.env[0].id -eq 'team' -and $locRes.env[0].tool -eq 'antigravity' -and $locRes.env[0].machine -eq 'Main') "set=$($locRes.set.Count) env=$($locRes.env.Count)"
+    Check 'invalid or duplicate local seat list fails cleanly without falling through to GitHub CLI' (
+        $locRes.ghTried -eq 0 -and $locRes.dupErr -match 'local seat list') "gh=$($locRes.ghTried) err=$($locRes.dupErr)"
+} finally {
+    $env:PANTHEON_REGISTRY_DIR = $savedRegDir
+    $env:PANTHEON_SEATS_FILE = $savedSeatsEnv
+}
 $epDir = Join-Path $Root ('ep-' + [Guid]::NewGuid().ToString('n'))
 [void][IO.Directory]::CreateDirectory($epDir)
 $savedOlyEnv = $env:PANTHEON_OLYMPUS_URL; $savedDashEnv = $env:PANTHEON_DASHBOARD_URL

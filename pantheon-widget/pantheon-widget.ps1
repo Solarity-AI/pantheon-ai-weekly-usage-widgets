@@ -889,7 +889,7 @@ function ConvertTo-Settings {
     param($Json, [int]$DefaultPoll = 60, $Now = [DateTime]::UtcNow)
     $s = @{ placement = 'auto'; x = $null; y = $null; poll = $DefaultPoll; pill = 'countdown'; compact = $false; details = $false
             alerts = $true; alert_at = @(25, 10); alert_runout = $true; all_taskbars = $true; snooze_until = 0.0
-            olympus_url = ''; dashboard_url = ''; v = 2 }
+            olympus_url = ''; dashboard_url = ''; seats_file = ''; v = 2 }
     if ($null -eq $Json -or $Json -isnot [pscustomobject]) { return $s }
     $num = {
         param($v)
@@ -912,7 +912,7 @@ function ConvertTo-Settings {
     $sn = & $num $Json.snooze_until
     if ($null -ne $sn -and $sn -gt 0 -and $sn -le (ConvertTo-Unix (ConvertTo-UtcTime $Now)) + 8 * 86400) { $s.snooze_until = $sn }
     foreach ($b in 'compact', 'details', 'alerts', 'alert_runout', 'all_taskbars') { if ($Json.$b -is [bool]) { $s[$b] = $Json.$b } }
-    foreach ($u in 'olympus_url', 'dashboard_url') {
+    foreach ($u in 'olympus_url', 'dashboard_url', 'seats_file') {
         if ($null -ne $Json.PSObject.Properties[$u] -and $Json.$u -is [string]) { $s[$u] = $Json.$u.Trim() }
     }
     # Property test, not "$null -ne": an empty list (every threshold unchecked) must stay empty.
@@ -1049,6 +1049,7 @@ function Save-Settings {
                          alerts = $s.alerts; alert_at = @($s.alert_at); alert_runout = $s.alert_runout; all_taskbars = $s.all_taskbars; snooze_until = [long]$s.snooze_until }
         if ($s.olympus_url) { $o['olympus_url'] = $s.olympus_url }
         if ($s.dashboard_url) { $o['dashboard_url'] = $s.dashboard_url }
+        if ($s.seats_file) { $o['seats_file'] = $s.seats_file }
         # A hand edit that could not be read is kept as settings.json.corrupt before the menu's change replaces it.
         if ($script:SettingsError) { Save-CorruptCopy $script:SettingsPath; $script:SettingsError = '' }
         Write-AtomicText $script:SettingsPath (ConvertTo-Json -InputObject $o)

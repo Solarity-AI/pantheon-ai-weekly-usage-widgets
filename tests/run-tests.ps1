@@ -26,6 +26,26 @@ function Invoke-Child {
 
 & $ps -NoProfile -ExecutionPolicy Bypass -File (Join-Path $root 'tools\sync.ps1') -Check
 if ($LASTEXITCODE -ne 0) { $fail++ }
+# sync.ps1 must refuse non-UTF-8 .ps1 files without rewriting them to U+FFFD and must ignore scripts under dist/.
+$syncWork = Join-Path $work 'sync-utf8'
+foreach ($sub in 'tools', 'shared', 'pantheon-widget', 'dist') { [void](New-Item -ItemType Directory -Path (Join-Path $syncWork $sub) -Force) }
+foreach ($pair in @(@('tools\sync.ps1', 'tools\sync.ps1'), @('shared\WidgetStrip.cs', 'shared\WidgetStrip.cs'), @('shared\widget-release-update.ps1', 'shared\widget-release-update.ps1'), @('pantheon-widget\pantheon-widget.ps1', 'pantheon-widget\pantheon-widget.ps1'), @('pantheon-widget\widget-release-update.ps1', 'pantheon-widget\widget-release-update.ps1'))) {
+    Copy-Item -LiteralPath (Join-Path $root $pair[0]) -Destination (Join-Path $syncWork $pair[1]) -Force
+}
+$badPs1 = Join-Path $syncWork 'bad-cp1252.ps1'
+$badBytes = [byte[]]@(0x23, 0x20, 0x97, 0x0A)
+[IO.File]::WriteAllBytes($badPs1, $badBytes)
+$distPs1 = Join-Path $syncWork 'dist\extracted.ps1'
+[IO.File]::WriteAllBytes($distPs1, [byte[]]@(0x23, 0x20, 0x6F, 0x6B, 0x0A))
+$syncOut = Invoke-Child $ps @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', (Join-Path $syncWork 'tools\sync.ps1')) | Out-String
+$syncRc = $LASTEXITCODE
+$afterBytes = [IO.File]::ReadAllBytes($badPs1)
+$distAfter = [IO.File]::ReadAllBytes($distPs1)
+$syncOk = ($syncRc -ne 0) -and ($syncOut -match 'bad-cp1252\.ps1: not valid UTF-8') -and
+    ([Convert]::ToBase64String($afterBytes) -eq [Convert]::ToBase64String($badBytes)) -and
+    ($distAfter.Length -eq 5)
+if (-not $syncOk) { Write-Host "FAIL tools\sync.ps1 UTF-8/dist guard (rc=$syncRc distLen=$($distAfter.Length))"; $fail++ }
+else { Write-Host 'Sync guard OK (rejects invalid UTF-8 without corruption, ignores dist/)' }
 
 # Website and README: every local link and image exists (the Website workflow checks it again before deploying).
 $broken = @()

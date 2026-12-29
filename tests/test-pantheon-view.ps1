@@ -91,16 +91,26 @@ foreach ($width in 360, 1536, 2560) {
                     $script:UI.PantheonScoreHost.Children.Count -eq 1 -and
                     $script:UI.RightCol.Children.IndexOf($script:UI.PantheonScoreHost) -gt $script:UI.RightCol.Children.IndexOf($script:UI.ChartPanel) -and
                     $script:UI.HeroLines.Children[-1].Text -like 'Chart · *') $script:UI.HeroLines.Children[-1].Text
+                $days360 = $script:UI.ChartDays
+                $viewer360 = $script:UI.PantheonDetailScroll
+                $labelBottom360 = $days360.TranslatePoint([Windows.Point]::new(0, $days360.ActualHeight), $viewer360).Y
+                Check 'narrow detail fits the entire chart and weekday axis above the fold at 360 px (#572)' (
+                    $days360.Children.Count -gt 0 -and $labelBottom360 -gt 0 -and
+                    $labelBottom360 -le $viewer360.ViewportHeight + 1) "$labelBottom360 of $($viewer360.ViewportHeight) DIP"
             }
             if ($width -ge 1536) {
                 Check "a weekly pace warning matches the overview's amber at $width px" (
                     $script:UI.PaceBox.Background -eq $theme.pace.amber.bg -and $script:UI.PaceStatus.Foreground -eq $frame.amber) $script:UI.PaceStatus.Text
+                Check "wide detail PaceBox and Limits stretch to full column width without 540/650 DIP chasms at $width px (#576)" (
+                    $script:UI.PaceBox.Width -gt 600 -and $script:UI.Rows.Width -eq $script:UI.PaceBox.Width) "Pace=$($script:UI.PaceBox.Width) Rows=$($script:UI.Rows.Width)"
                 $days = $script:UI.ChartDays
                 $viewer = $script:UI.PantheonDetailScroll
                 $labelBottom = $days.TranslatePoint([Windows.Point]::new(0, $days.ActualHeight), $viewer).Y
                 Check "weekday axis is visible without scrolling at $width px" (
                     $days.Children.Count -gt 0 -and $labelBottom -gt 0 -and
                     $labelBottom + $days.Height -le $viewer.ViewportHeight + 1) "$labelBottom of $($viewer.ViewportHeight) DIP"
+                Check "wide detail fits without vertical scroll and keeps at least 2 pace breakdown rows at $width px (#576)" (
+                    $viewer.ScrollableHeight -le 1 -and $script:UI.PaceLines.Children.Count -ge 2) "scroll=$($viewer.ScrollableHeight) paceRows=$($script:UI.PaceLines.Children.Count)"
             }
             $limit = $script:UI.Rows.Children[0]
             $resetLabel = @($limit.Children[-1].Children | Where-Object { $_.Text -like 'Resets *' })[0]
@@ -115,6 +125,27 @@ foreach ($width in 360, 1536, 2560) {
             $chipBrush = $limit.Children[0].Children[0].Child.Foreground
             Check "nearly full (99.72%) weekly limit row chip stays orange on Pantheon detail at $width px" (
                 $chipBrush -eq $theme.orangeChipB) ([string]$chipBrush)
+            $legendRuns = @($script:UI.ChartLegend.Inlines)
+            $fcSwatch = if ($legendRuns.Count -ge 6) { $legendRuns[4].Foreground } else { $null }
+            Check "projected exhaustion chart forecast legend uses amber rather than red on Pantheon at $width px (#576)" (
+                $fcSwatch -eq $frame.amber -and $fcSwatch -ne $theme.redB) ([string]$fcSwatch)
+            $yTicks = @($script:UI.Chart.Children | Where-Object { $_ -is [Windows.Controls.TextBlock] })
+            $yTops = @($yTicks | ForEach-Object { [Windows.Controls.Canvas]::GetTop($_) })
+            $ySpaced = ($yTicks.Count -eq 4) -and ($yTops[1] - $yTops[0] -ge 14) -and ($yTops[2] - $yTops[1] -ge 14) -and ($yTops[3] - $yTops[2] -ge 14)
+            $yFullOpacity = @($yTicks | Where-Object { $_.Opacity -lt 0.99 }).Count -eq 0
+            Check "chart shows all 4 Y-axis labels (100/75/50/25%) at full contrast without overlap at $width px (#572)" (
+                $ySpaced -and $yFullOpacity) ("count=$($yTicks.Count) tops=" + ($yTops -join ','))
+            $darkChartH = $script:ChartH
+            $script:ForceTheme = 'light'; $lightTheme = Get-ThemeBrushes
+            $script:UI.Rows.Children.Clear(); $script:UI.HeroLines.Children.Clear(); $script:UI.PaceLines.Children.Clear()
+            Update-PantheonView $data $lightTheme @{} $clock
+            $lightChartH = $script:ChartH
+            $script:ForceTheme = 'dark'
+            $lightGreenChipHex = ('#{0:X2}{1:X2}{2:X2}' -f $lightTheme.greenChipB.Color.R, $lightTheme.greenChipB.Color.G, $lightTheme.greenChipB.Color.B)
+            $lightGreenRatio = Get-ContrastRatio $lightGreenChipHex '#DCEBEA'
+            Check "light detail green chip text reaches 4.5:1 over its tinted pill at $width px (#576)" ($lightGreenRatio -ge 4.5) "$lightGreenChipHex ratio=$([Math]::Round($lightGreenRatio, 2))"
+            Check "first-pass dark and second-pass light detail renders compute identical chart height at $width px (#576)" (
+                [Math]::Abs($darkChartH - $lightChartH) -le 1) "dark=$darkChartH light=$lightChartH"
         } elseif ($width -eq 360) {
             Check 'card border does not clip its DropShadowEffect to square corner wedges' (-not $script:UI.Card.ClipToBounds) "$($script:UI.Card.ClipToBounds)"
             Check 'all account fields scroll within the narrow work area' ($script:UI.PantheonScroll.ScrollableHeight -gt 0) $script:UI.PantheonScroll.ScrollableHeight

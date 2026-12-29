@@ -39,10 +39,11 @@
 }
 </script>
 <style>
-:root{--bg:#0f1217;--surface:#161a21;--card:#1d2129;--line:#2a2f39;--text:#f2f5fa;--dim:#a4aab2;--mute:#7d838c;--teal:#5eebd2;--teal-a:#3ccd9c;--teal-b:#28cfe4;--orange:#fcba75;--red:#f58a88;--code:#12151b;--btn:#f2f5fa;--btn-text:#0f1217;color-scheme:dark}
-@media (prefers-color-scheme:light){:root{--bg:#f6f7f9;--surface:#ffffff;--card:#ffffff;--line:#e2e5ea;--text:#1b1f27;--dim:#545b66;--mute:#6b727c;--teal:#08756a;--teal-a:#23b98a;--teal-b:#10a9c6;--orange:#c9620a;--red:#cc2f35;--code:#f1f3f6;--btn:#1b1f27;--btn-text:#ffffff;color-scheme:light}}
+:root{--bg:#0f1217;--surface:#161a21;--card:#1d2129;--line:#2a2f39;--text:#f2f5fa;--dim:#a4aab2;--mute:#7d838c;--teal:#5eebd2;--teal-a:#3ccd9c;--teal-b:#28cfe4;--amber:#fbbf24;--orange:#f97316;--red:#f58a88;--code:#12151b;--btn:#f2f5fa;--btn-text:#0f1217;color-scheme:dark}
+@media (prefers-color-scheme:light){:root{--bg:#f6f7f9;--surface:#ffffff;--card:#ffffff;--line:#e2e5ea;--text:#1b1f27;--dim:#545b66;--mute:#6b727c;--teal:#08756a;--teal-a:#23b98a;--teal-b:#10a9c6;--amber:#b48200;--orange:#c2410c;--red:#cc2f35;--code:#f1f3f6;--btn:#1b1f27;--btn-text:#ffffff;color-scheme:light}}
 *{box-sizing:border-box}
 html{scroll-behavior:smooth}
+[id]{scroll-margin-top:76px}
 @media (prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
 body{margin:0;background:var(--bg);color:var(--text);font:16px/1.6 "Segoe UI Variable Text","Segoe UI",system-ui,-apple-system,"Helvetica Neue",Arial,sans-serif;-webkit-font-smoothing:antialiased}
 a{color:var(--teal);text-underline-offset:3px}
@@ -184,8 +185,8 @@ footer a{color:var(--dim)}
       <p class="sub">A row opens its limits, its weekly usage history and the 6 parts of today's score, with the points each one lost.</p>
       <ul class="pace">
         <li><span class="dot" style="background:var(--teal)"></span><span><b>On pace:</b> at this speed the allowance lasts past the reset.</span></li>
-        <li><span class="dot" style="background:#f2c97d"></span><span><b>Cutting close:</b> it lasts, but with little to spare.</span></li>
-        <li><span class="dot" style="background:var(--red)"></span><span><b>Too fast:</b> it runs out before the reset, and the row says when.</span></li>
+        <li><span class="dot" style="background:var(--amber)"></span><span><b>Cutting close:</b> it lasts, but with little to spare.</span></li>
+        <li><span class="dot" style="background:var(--orange)"></span><span><b>Too fast:</b> it runs out before the reset, and the row says when.</span></li>
       </ul>
     </div>
     <img src="images/pantheon-detail-1536.png" width="1536" height="960" alt="One account's detail in Pantheon: its limits, its weekly usage history and the parts of today's score" loading="lazy">
@@ -243,6 +244,19 @@ document.querySelectorAll('.copy').forEach(function (b) {
     var t = document.getElementById(b.dataset.copy).textContent;
     var done = function () { b.textContent = 'Copied'; setTimeout(function () { b.textContent = 'Copy'; }, 1600); };
     if (navigator.clipboard) { navigator.clipboard.writeText(t).then(done, function () {}); }
+  });
+});
+function openHashTarget() {
+  if (!location.hash) return;
+  var el = document.getElementById(location.hash.slice(1));
+  if (el && el.tagName === 'DETAILS') { el.open = true; }
+}
+openHashTarget();
+window.addEventListener('hashchange', openHashTarget);
+document.querySelectorAll('a[href^="#"]').forEach(function (a) {
+  a.addEventListener('click', function () {
+    var el = document.getElementById(a.getAttribute('href').slice(1));
+    if (el && el.tagName === 'DETAILS') { el.open = true; }
   });
 });
 </script>

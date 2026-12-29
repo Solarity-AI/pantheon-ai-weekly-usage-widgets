@@ -60,6 +60,9 @@ if ($readmeText -notmatch 'usage service account') { Write-Host 'FAIL README.md 
 $siteHtml = [IO.File]::ReadAllText((Join-Path $root 'site\index.html'))
 $llmsTxt = [IO.File]::ReadAllText((Join-Path $root 'site\llms.txt'))
 if ($siteHtml -notmatch 'Claude, Codex, Antigravity and Grok' -or $siteHtml -notmatch 'xAI' -or $llmsTxt -notmatch 'Claude, Codex, Antigravity and Grok') { Write-Host 'FAIL site/index.html and site/llms.txt must list Grok and xAI alongside Claude, Codex and Antigravity (#638)'; $fail++ } else { Write-Host 'Site providers OK (Claude, Codex, Antigravity and Grok listed)' }
+if ($siteHtml -notmatch 'scroll-margin-top' -or $siteHtml -notmatch 'hashchange' -or $siteHtml -match 'background:var\(--red\)[^<]*<b>Too fast:</b>') {
+    Write-Host 'FAIL website: sticky-header anchor offset, #privacy details open handler, or non-red Too fast dot missing in site/index.html'; $fail++
+} else { Write-Host 'Website polish OK (anchor offset, #privacy auto-open, non-red pace legend)' }
 # Website workflow: deploy-pages runs in a later job than upload-pages-artifact. In 1 job its artifact lookup can run
 # before the upload is listed and the deploy fails with "No artifacts named github-pages" (#398).
 $pagesJobs = [regex]::Split(([IO.File]::ReadAllText((Join-Path $root '.github\workflows\pages.yml')) -split '(?m)^jobs:\s*$', 2)[1], '(?m)^  (?=[A-Za-z_-]+:\s*$)')

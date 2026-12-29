@@ -29,6 +29,8 @@ jobs:
           Install-Module PSScriptAnalyzer -RequiredVersion 1.25.0 -Scope CurrentUser -Force -Repository PSGallery
       - name: Verify (generated files, BOMs, links, packaging, both test suites, PSScriptAnalyzer)
         shell: powershell
+        env:
+          AIW_PRIVATE_WORDS: ${{ secrets.AIW_PRIVATE_WORDS }}
         run: powershell -NoProfile -ExecutionPolicy Bypass -File tools\verify.ps1
       - name: 1-command start (the README's command, sample readings only)
         shell: powershell

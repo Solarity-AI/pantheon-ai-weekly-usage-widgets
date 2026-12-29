@@ -285,20 +285,46 @@ function Read-PantheonRegistryFile($GitHubCli, [ValidateSet('accounts.json','mac
     } finally { $process.Dispose() }
 }
 
+function Read-PantheonSettings($Folder) {
+    if (-not $Folder) { return @{ exists = $false; ok = $true; data = $null } }
+    $path = Join-Path $Folder 'settings.json'
+    if (-not [IO.File]::Exists($path)) { return @{ exists = $false; ok = $true; data = $null } }
+    try {
+        $share = [IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete
+        $fs = New-Object IO.FileStream($path, [IO.FileMode]::Open, [IO.FileAccess]::Read, $share)
+        try {
+            $sr = New-Object IO.StreamReader($fs, [Text.Encoding]::UTF8, $true)
+            try { $text = $sr.ReadToEnd() } finally { $sr.Dispose() }
+        } finally { $fs.Dispose() }
+        $parsed = ConvertFrom-Json -InputObject $text
+        if ($null -eq $parsed -or $parsed -isnot [Management.Automation.PSCustomObject]) {
+            return @{ exists = $true; ok = $false; data = $null }
+        }
+        return @{ exists = $true; ok = $true; data = $parsed }
+    } catch { return @{ exists = $true; ok = $false; data = $null } }
+}
+
 function Get-PantheonExplicitSeatsFile($Folder) {
     $rawPath = ''
     if (-not [string]::IsNullOrWhiteSpace($env:PANTHEON_SEATS_FILE)) {
         $rawPath = $env:PANTHEON_SEATS_FILE.Trim()
     } else {
-        $settings = Read-PantheonCache (Join-Path $Folder 'settings.json')
+        $sf = Read-PantheonSettings $Folder
+        if ($sf.exists -and -not $sf.ok) { return @{ configured = $true; path = '' } }
+        $settings = $sf.data
         if ($settings -and $settings.PSObject.Properties['seats_file'] -and $null -ne $settings.seats_file) {
             if ($settings.seats_file -isnot [string]) { return @{ configured = $true; path = '' } }
             $rawPath = $settings.seats_file.Trim()
         }
     }
     if (-not $rawPath) { return @{ configured = $false; path = '' } }
-    if (-not [IO.Path]::IsPathRooted($rawPath)) { $rawPath = Join-Path $Folder $rawPath }
-    return @{ configured = $true; path = $rawPath }
+    try {
+        if ($rawPath.IndexOf('"') -ge 0 -or $rawPath.IndexOfAny([IO.Path]::GetInvalidPathChars()) -ge 0) {
+            return @{ configured = $true; path = '' }
+        }
+        if (-not [IO.Path]::IsPathRooted($rawPath)) { $rawPath = Join-Path $Folder $rawPath }
+        return @{ configured = $true; path = $rawPath }
+    } catch { return @{ configured = $true; path = '' } }
 }
 
 function Get-PantheonRegistry($Folder, [bool]$Refresh) {
@@ -394,17 +420,26 @@ function Resolve-PantheonEndpointUrl([string]$Value, [string]$Default, [string]$
     return @{ ok = $true; url = $uri.AbsoluteUri; error = '' }
 }
 
+function Resolve-PantheonConfiguredEndpoint($SettingsState, [string]$EnvValue, [string]$Default, [string]$Label) {
+    if (-not [string]::IsNullOrWhiteSpace($EnvValue)) { return Resolve-PantheonEndpointUrl $EnvValue $Default $Label }
+    if ($SettingsState.exists -and -not $SettingsState.ok) {
+        return @{ ok = $false; url = $null; error = "settings.json could not be read. Fix $Label or remove the corrupt file before connecting." }
+    }
+    $settings = $SettingsState.data
+    if ($settings -and $settings.PSObject.Properties[$Label] -and $null -ne $settings.$Label) {
+        if ($settings.$Label -isnot [string]) {
+            return @{ ok = $false; url = $null; error = "Invalid $Label address. Use an https:// URL (or http://localhost)." }
+        }
+        return Resolve-PantheonEndpointUrl $settings.$Label $Default $Label
+    }
+    return Resolve-PantheonEndpointUrl '' $Default $Label
+}
+
 function Get-PantheonEndpoints([string]$Folder) {
-    $settings = if ($Folder) { Read-PantheonCache (Join-Path $Folder 'settings.json') } else { $null }
-    $rawOlympus = if (-not [string]::IsNullOrWhiteSpace($env:PANTHEON_OLYMPUS_URL)) { $env:PANTHEON_OLYMPUS_URL }
-        elseif ($settings -and $settings.PSObject.Properties['olympus_url'] -and $null -ne $settings.olympus_url) { [string]$settings.olympus_url }
-        else { '' }
-    $rawDashboard = if (-not [string]::IsNullOrWhiteSpace($env:PANTHEON_DASHBOARD_URL)) { $env:PANTHEON_DASHBOARD_URL }
-        elseif ($settings -and $settings.PSObject.Properties['dashboard_url'] -and $null -ne $settings.dashboard_url) { [string]$settings.dashboard_url }
-        else { '' }
+    $sf = Read-PantheonSettings $Folder
     return @{
-        olympus = Resolve-PantheonEndpointUrl $rawOlympus $script:DefaultOlympusUrl 'olympus_url'
-        dashboard = Resolve-PantheonEndpointUrl $rawDashboard $script:DefaultDashboardUrl 'dashboard_url'
+        olympus = Resolve-PantheonConfiguredEndpoint $sf $env:PANTHEON_OLYMPUS_URL $script:DefaultOlympusUrl 'olympus_url'
+        dashboard = Resolve-PantheonConfiguredEndpoint $sf $env:PANTHEON_DASHBOARD_URL $script:DefaultDashboardUrl 'dashboard_url'
     }
 }
 
@@ -837,6 +872,7 @@ function Get-PantheonScoreState($Folder, [bool]$Refresh, [long]$Now, $Endpoint =
             $reply = [pscustomobject]@{ day=$today; sourceUrl=$Endpoint.url; seats=$live.seats }
             Write-PantheonCache $file $reply
         } catch {
+            Write-PantheonWarn 'scores' $_
             if (Test-PantheonRefused $_) {
                 $result.status = 'unauthorized'
                 $result.message = 'Company Dashboard refused the score token. Add a current one.'

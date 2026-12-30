@@ -7,20 +7,32 @@
 .DESCRIPTION
     Simulated tests only: fixture readings and fake collectors, no network, nothing installed.
     Run it in Windows PowerShell 5.1 (it needs WPF):
-        powershell -NoProfile -ExecutionPolicy Bypass -File tests\run-tests.ps1 [-Suite All|Core|Pantheon] [-Filter <text>]
+        powershell -NoProfile -ExecutionPolicy Bypass -File tests\run-tests.ps1 [-Suite All|Core|Pantheon] [-Filter <text>] [-Parts <list>]
     -Suite runs one widget's suite (the shared checks always run). -Filter runs only checks whose name matches
     <text> (case-insensitive substring or wildcard) and skips the slow shared and unrelated subprocess checks.
+    -Parts runs only the parts named, separated by commas: CI passes those that tools\pick-tests.mjs picked for a change.
     An installed, running widget can stay open (own app name, mutex and LOCALAPPDATA).
 #>
 param(
     [ValidateSet('All', 'Core', 'Pantheon')][string]$Suite = 'All',
-    [string]$Filter = ''
+    [string]$Filter = '',
+    [string]$Parts = ''
 )
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 $work = Join-Path ([IO.Path]::GetTempPath()) ('usage-widget-tests-' + [Guid]::NewGuid().ToString('N').Substring(0, 8))
 $ps = Join-Path $PSHOME 'powershell.exe'
 $fail = 0
+# The parts: quick = the shared checks without the 2 updater tests, updater and posix = those 2, updates = only Core's
+# release update checks. Without -Parts everything runs, as far as -Suite and -Filter let it.
+$allParts = 'quick', 'updater', 'posix', 'updates', 'core', 'pantheon'
+$picked = @('quick', 'updater', 'posix') + $(if ($Suite -eq 'All') { 'core', 'pantheon' } else { $Suite })
+if ($PSBoundParameters.ContainsKey('Parts')) {
+    $picked = @($Parts -split ',')
+    if (@($picked | Where-Object { $_ -notin $allParts }).Count -gt 0 -or $Suite -ne 'All' -or $Filter) {
+        Write-Host "FAIL -Parts '$Parts': name 1 or more of $($allParts -join ', '), without -Suite and -Filter"; exit 1
+    }
+}
 function Invoke-Child {
     # Runs a child process with its stderr merged into the output. Under 'Stop', Windows PowerShell 5.1 turns the first
     # stderr line of a 2>&1 native call into a terminating error, which aborted the whole run with no suite result (#568).
@@ -30,6 +42,7 @@ function Invoke-Child {
 }
 
 if ([string]::IsNullOrWhiteSpace($Filter)) {
+if ($picked -contains 'quick') {
 & $ps -NoProfile -ExecutionPolicy Bypass -File (Join-Path $root 'tools\sync.ps1') -Check
 if ($LASTEXITCODE -ne 0) { $fail++ }
 # sync.ps1 must refuse non-UTF-8 .ps1 files without rewriting them to U+FFFD and must ignore scripts under dist/.
@@ -141,16 +154,20 @@ $noUpdater = @(Get-ChildItem -LiteralPath (Join-Path $root 'dist') -Filter '*.zi
     try { $names = @($z.Entries | ForEach-Object { $_.FullName }) } finally { $z.Dispose() }
     foreach ($inst in @($names | Where-Object { $_ -like '*/install.ps1' })) { if ($names -notcontains ($inst -replace 'install\.ps1$', 'widget-release-update.ps1')) { "$($_.Name): $inst" } } })
 if ($noUpdater.Count -gt 0) { Write-Host "FAIL zip without widget-release-update.ps1 next to: $($noUpdater -join ', ')"; $fail++ } else { Write-Host 'Zips ship the release updater next to each installer' }
+}
 # The release updater (shared\widget-release-update.ps1, the same in every Solarity widget repo): a fake release on disk,
 # no network, no Task Scheduler change.
+if ($picked -contains 'updater') {
 $out = Invoke-Child $ps @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', (Join-Path $PSScriptRoot 'widget-release-update-test.ps1'), '-Script', (Join-Path $root 'shared\widget-release-update.ps1')) | Out-String -Width 250
 if ($LASTEXITCODE -ne 0) { ($out -split "`r?`n") | Where-Object { $_ -match '^FAIL\s' } | ForEach-Object { Write-Host $_.TrimEnd() }; Write-Host 'FAIL release updater test (tests\widget-release-update-test.ps1)'; $fail++ }
 else { Write-Host ('Release updater OK ({0} checks)' -f ([regex]::Matches($out, '(?m)^PASS ')).Count) }
+}
 # Privacy check script: broken regex fails loudly, 1-file match never leaks the secret, and common Windows user-folder paths are caught.
 $shCmd = Get-Command sh -ErrorAction SilentlyContinue
 if (-not $shCmd) { foreach ($c in @("$env:ProgramFiles\Git\bin\sh.exe", "${env:ProgramFiles(x86)}\Git\bin\sh.exe")) { if (Test-Path -LiteralPath $c) { $shCmd = $c; break } } }
 if ($shCmd) {
     $shExe = if ($shCmd -is [string]) { $shCmd } else { $shCmd.Source }
+    if ($picked -contains 'quick') {
     $pWork = Join-Path $work 'privacy-test'
     [void](New-Item -ItemType Directory -Path (Join-Path $pWork 'tools') -Force)
     Copy-Item -LiteralPath (Join-Path $root 'tools\privacy-check.sh') -Destination (Join-Path $pWork 'tools\privacy-check.sh') -Force
@@ -194,6 +211,8 @@ if ($shCmd) {
     }
     if (-not $vOk) { Write-Host 'FAIL verify.ps1 guard (Invoke-VerifyStep / Application sh lookup)'; $fail++ }
     else { Write-Host 'Verify gate tests OK (fails on broken step invocation and filters sh to Application)' }
+    }
+    if ($picked -contains 'posix') {
     # Shared POSIX hourly release updater (#565): pure ASCII LF, valid POSIX sh, SIGTERM exits cleanly after releasing
     # run.lock, and crontab matching is anchored to end-of-line so prefix slugs never remove another widget's line.
     $shUpd = Join-Path $root 'shared\widget-release-update.sh'
@@ -255,17 +274,20 @@ exit 0
     if (-not $shAsciiLf -or $shSynRc -ne 0 -or $shTestRc -ne 0) {
         Write-Host "FAIL widget-release-update.sh guard (asciiLf=$shAsciiLf synRc=$shSynRc testRc=$shTestRc) $shTestOut"; $fail++
     } else { Write-Host 'POSIX release updater tests OK (ASCII/LF, syntax, SIGTERM exit, anchored crontab)' }
+    }
 }
 }
 
 $suites = @(
     @{ name = 'Core'; file = 'test-widget-core.ps1'; dir = 'pantheon-widget' },
+    @{ name = 'Updates'; file = 'test-widget-core.ps1'; dir = 'pantheon-widget'; filter = 'release updates*' },
     @{ name = 'Pantheon'; file = 'test-pantheon.ps1'; dir = 'pantheon-widget' }
 )
 $matchedTotal = 0
-foreach ($s in @($suites | Where-Object { $Suite -eq 'All' -or $_.name -eq $Suite })) {
+foreach ($s in @($suites | Where-Object { $picked -contains $_.name })) {
     $suiteArgs = @('-NoProfile', '-STA', '-ExecutionPolicy', 'Bypass', '-File', (Join-Path $PSScriptRoot $s.file), '-Dir', (Join-Path $root $s.dir), '-Root', (Join-Path $work $s.name))
-    if (-not [string]::IsNullOrWhiteSpace($Filter)) { $suiteArgs += @('-Filter', $Filter) }
+    $suiteFilter = if ($s.filter) { $s.filter } else { $Filter }
+    if (-not [string]::IsNullOrWhiteSpace($suiteFilter)) { $suiteArgs += @('-Filter', $suiteFilter) }
     $out = Invoke-Child $ps $suiteArgs | Out-String -Width 250
     $sum = [regex]::Match($out, 'PASS=(\d+) FAIL=(\d+)')
     if (-not $sum.Success) { Write-Host $out; Write-Host "FAIL $($s.name) suite did not finish"; $fail++; continue }
@@ -277,12 +299,13 @@ foreach ($s in @($suites | Where-Object { $Suite -eq 'All' -or $_.name -eq $Suit
     ($out -split "`r?`n") | Where-Object { $_ -match '^FAIL\s' } | ForEach-Object { Write-Host $_.TrimEnd() }
     Write-Host ('{0,-11} {1} passed, {2} failed' -f $s.name, $pCnt, $fCnt)
     if ($fCnt -gt 0) { $fail++ }
+    if ($pCnt + $fCnt -eq 0 -and [string]::IsNullOrWhiteSpace($Filter)) { Write-Host "FAIL $($s.name) ran no check"; $fail++ }
 }
 if (-not [string]::IsNullOrWhiteSpace($Filter) -and $matchedTotal -eq 0) {
     Write-Host "FAIL no checks matched -Filter '$Filter'"
     $fail++
 }
-if ([string]::IsNullOrWhiteSpace($Filter)) {
+if ([string]::IsNullOrWhiteSpace($Filter) -and ($picked -contains 'pantheon' -or -not $Parts)) {
     $fltHit = Invoke-Child $ps @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $PSCommandPath, '-Suite', 'Pantheon', '-Filter', 'duplicate seat ids') | Out-String -Width 250
     $fltHitRc = $LASTEXITCODE
     $fltMiss = Invoke-Child $ps @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $PSCommandPath, '-Suite', 'Pantheon', '-Filter', '__no_matching_check_674__') | Out-String -Width 250

@@ -4,6 +4,8 @@ Each release is listed here, newest first. The version is `$script:Version` in `
 
 ## Unreleased
 
+**Changed (Windows):** Olympus quota requests now retry once after 500 ms on a timeout before falling back to saved readings, avoiding transient stale badges while still failing immediately on non-timeout errors like HTTP 401.
+
 **Fixed (Windows):** a corrupt `settings.json` or non-string (`[]`/`{}`) `olympus_url`/`dashboard_url` now fails closed instead of falling back to Solarity's default servers, quoted/invalid `seats_file` paths fall back cleanly to the cached seat list, and Company Dashboard score failures now log a `warn: scores` line to `widget.log`.
 
 **Fixed (Windows):** Pantheon's "Runs out" forecast now shows times in your PC's local time zone instead of hardcoding Central time.

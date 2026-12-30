@@ -443,15 +443,39 @@ function Get-PantheonEndpoints([string]$Folder) {
     }
 }
 
-function Get-PantheonReadings([Security.SecureString]$Token, [string]$Uri = $script:DefaultOlympusUrl) {
+function Test-PantheonTimeout($ErrorRecord) {
+    if ($null -eq $ErrorRecord) { return $false }
+    $ex = $ErrorRecord.Exception
+    while ($null -ne $ex) {
+        if ($ex -is [TimeoutException] -or $ex -is [Threading.Tasks.TaskCanceledException]) { return $true }
+        if ($ex -is [Net.WebException] -and $ex.Status -eq [Net.WebExceptionStatus]::Timeout) { return $true }
+        if ($ex.Message -match '(?i)\b(timed?\s*out|timeout)\b') { return $true }
+        $ex = $ex.InnerException
+    }
+    return $false
+}
+
+function Get-PantheonReadings([Security.SecureString]$Token, [string]$Uri = $script:DefaultOlympusUrl, [int]$RetryDelayMs = 500) {
     $request = @{ jsonrpc='2.0'; id=1; method='tools/call'; params=@{
         name='olympus_ai_usage'; arguments=@{crossDomain=$true}
     }} | ConvertTo-Json -Depth 5 -Compress
     $ptr = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($Token)
+    $reply = $null
     try {
         $headers = @{ Authorization = 'Bearer ' + [Runtime.InteropServices.Marshal]::PtrToStringBSTR($ptr)
             Accept = 'application/json, text/event-stream' }
-        $reply = Invoke-RestMethod -Method Post -Uri $Uri -Headers $headers -Body $request -ContentType 'application/json' -MaximumRedirection 0 -TimeoutSec 12 -ErrorAction Stop
+        for ($attempt = 0; $attempt -lt 2; $attempt++) {
+            try {
+                $reply = Invoke-RestMethod -Method Post -Uri $Uri -Headers $headers -Body $request -ContentType 'application/json' -MaximumRedirection 0 -TimeoutSec 12 -ErrorAction Stop
+                break
+            } catch {
+                if ($attempt -eq 0 -and (Test-PantheonTimeout $_)) {
+                    if ($RetryDelayMs -gt 0) { Start-Sleep -Milliseconds $RetryDelayMs }
+                    continue
+                }
+                throw
+            }
+        }
     } finally { [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($ptr) }
     if ($reply.error -or $reply.result.isError -or $reply.result.structuredContent.quotas.readings -isnot [array]) {
         throw 'Olympus could not return quota readings.'

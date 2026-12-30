@@ -882,6 +882,33 @@ Check 'an unreadable Grok push keeps the Kronos row stale with Olympus''s cause 
 $onlyUnread = @(Get-PantheonRows $grokSeat @($unreadGrok) @() $now $false)
 Check 'a Kronos seat with only an unreadable push stays listed with the reader''s error' (
     $onlyUnread.Count -eq 1 -and $onlyUnread[0].stale -and $onlyUnread[0].staleCause -eq 'reader failed on east') "$($onlyUnread[0].staleCause)"
+# Usage request retries once on a timeout before failing, and never retries non-timeout errors (#664).
+& {
+    $tok = New-Object Security.SecureString
+    'tok'.ToCharArray() | ForEach-Object { $tok.AppendChar($_) }
+    $rtState = @{ calls = 0; mode = 'timeout-once' }
+    function Invoke-RestMethod {
+        $rtState.calls++
+        if ($rtState.mode -eq 'timeout-once' -and $rtState.calls -eq 1) {
+            throw (New-Object Net.WebException('The operation has timed out', [Net.WebExceptionStatus]::Timeout))
+        }
+        if ($rtState.mode -eq 'timeout-always') {
+            throw (New-Object Net.WebException('The operation has timed out', [Net.WebExceptionStatus]::Timeout))
+        }
+        if ($rtState.mode -eq 'http-401') {
+            throw (New-Object Net.WebException('The remote server returned an error: (401) Unauthorized.', [Net.WebExceptionStatus]::ProtocolError))
+        }
+        return @{ result = @{ isError = $false; structuredContent = @{ quotas = @{ readings = @(@{ collector = 'station-a'; tool = 'claude' }) } } } }
+    }
+    $r1 = @(Get-PantheonReadings $tok 'https://olympus.example.test/api/mcp' 0)
+    Check 'Get-PantheonReadings retries once on timeout and succeeds when the retry answers' ($rtState.calls -eq 2 -and $r1.Count -eq 1) "calls=$($rtState.calls) count=$($r1.Count)"
+    $rtState.calls = 0; $rtState.mode = 'timeout-always'; $t2Threw = $false
+    try { $null = Get-PantheonReadings $tok 'https://olympus.example.test/api/mcp' 0 } catch { $t2Threw = $true }
+    Check 'Get-PantheonReadings stops after 1 timeout retry instead of looping' ($rtState.calls -eq 2 -and $t2Threw) "calls=$($rtState.calls) threw=$t2Threw"
+    $rtState.calls = 0; $rtState.mode = 'http-401'; $t3Threw = $false
+    try { $null = Get-PantheonReadings $tok 'https://olympus.example.test/api/mcp' 0 } catch { $t3Threw = $true }
+    Check 'Get-PantheonReadings does not retry non-timeout errors like HTTP 401' ($rtState.calls -eq 1 -and $t3Threw) "calls=$($rtState.calls) threw=$t3Threw"
+}
 $failed = @($checks | Where-Object { -not $_.OK })
 if ($filterPattern) { foreach ($check in @($checks | Where-Object { $_.OK })) { Write-Host "PASS $($check.Name)" } }
 foreach ($check in $failed) { Write-Host "FAIL $($check.Name): $($check.Detail)" }

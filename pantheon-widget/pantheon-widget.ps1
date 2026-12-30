@@ -97,6 +97,7 @@ $script:HistoryPath   = Join-Path $script:AppDir 'history.json'
 $script:AlertsPath    = Join-Path $script:AppDir 'alerts.json'
 $script:LogPath       = Join-Path $script:AppDir 'widget.log'
 $script:HeartbeatPath = Join-Path $script:AppDir 'heartbeat'        # rewritten by the UI thread; watchdog.ps1 replaces a hung widget
+$script:CollectorHeartbeatPath = Join-Path $script:AppDir 'collector-heartbeat'  # rewritten by pantheon-usage.ps1 on each finished poll
 $script:ExitMarkerPath = Join-Path $script:AppDir 'exited-by-user'  # left by Exit: the watchdog keeps the widget closed
 $script:CollectorPath = Join-Path $PSScriptRoot $script:CollectorName
 $script:UninstallPath = Join-Path $PSScriptRoot 'uninstall.ps1'
@@ -122,7 +123,7 @@ $script:SettingsError = ''                     # why a hand edit of settings.jso
 if ($script:TestMode -eq 'render') {
     # Renders never touch the real settings, history, log or heartbeat: they all go to a scratch folder.
     $script:AppDir = Join-Path ([IO.Path]::GetTempPath()) ('usage-widget-render-' + [Guid]::NewGuid().ToString('N'))
-    foreach ($pair in @(@('SettingsPath', 'settings.json'), @('HistoryPath', 'history.json'), @('AlertsPath', 'alerts.json'), @('LogPath', 'widget.log'), @('HeartbeatPath', 'heartbeat'), @('ExitMarkerPath', 'exited-by-user'))) {
+    foreach ($pair in @(@('SettingsPath', 'settings.json'), @('HistoryPath', 'history.json'), @('AlertsPath', 'alerts.json'), @('LogPath', 'widget.log'), @('HeartbeatPath', 'heartbeat'), @('CollectorHeartbeatPath', 'collector-heartbeat'), @('ExitMarkerPath', 'exited-by-user'))) {
         Set-Variable -Scope Script -Name $pair[0] -Value (Join-Path $script:AppDir $pair[1])
     }
 }
@@ -4398,6 +4399,7 @@ function Start-Widget {
     $script:LastRenderTick = [DateTime]::UtcNow
 
     Remove-Item -LiteralPath $script:ExitMarkerPath -Force -ErrorAction SilentlyContinue   # started again: the watchdog may restart it
+    Remove-Item -LiteralPath $script:CollectorHeartbeatPath -Force -ErrorAction SilentlyContinue
     Write-Heartbeat
     Update-View
     Sync-Pills

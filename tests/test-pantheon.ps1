@@ -941,6 +941,15 @@ try {
     $env:PANTHEON_SEATS_FILE = $savedFileEnv
 }
 Check 'Get-PantheonRegistry surfaces the bad field name from seats.json instead of a generic unavailable error' ($badSeatsMsg -match 'seats\[0\]\.name') $badSeatsMsg
+# Collector writes collector-heartbeat on each completed poll so the watchdog can detect a hung collector (#684).
+$hbDir = Join-Path $Root 'collector-hb'
+[void][IO.Directory]::CreateDirectory($hbDir)
+Write-PantheonCollectorHeartbeat $hbDir
+$hbFile = Join-Path $hbDir 'collector-heartbeat'
+$hbText = if ([IO.File]::Exists($hbFile)) { [IO.File]::ReadAllText($hbFile).Trim() } else { '' }
+$hbParsed = [DateTimeOffset]::MinValue
+Check 'Write-PantheonCollectorHeartbeat writes a valid UTC ISO-8601 timestamp file' (
+    [IO.File]::Exists($hbFile) -and [DateTimeOffset]::TryParse($hbText, [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::RoundtripKind, [ref]$hbParsed)) $hbText
 $failed = @($checks | Where-Object { -not $_.OK })
 if ($filterPattern) { foreach ($check in @($checks | Where-Object { $_.OK })) { Write-Host "PASS $($check.Name)" } }
 foreach ($check in $failed) { Write-Host "FAIL $($check.Name): $($check.Detail)" }

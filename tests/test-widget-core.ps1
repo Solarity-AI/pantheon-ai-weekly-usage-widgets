@@ -550,7 +550,7 @@ Check 'snooze: saved end time survives a restart' ($sj2.snooze_until -eq 1795000
 # ---- watchdog (#23): a widget that died or hung comes back; never after Exit, Start with Windows off or uninstall
 $src = [IO.File]::ReadAllText($Widget)
 $wdAst = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $Dir 'watchdog.ps1'), [ref]$tok, [ref]$err)
-foreach ($f in $wdAst.FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Get-WatchdogAction' }, $true)) { . ([scriptblock]::Create($f.Extent.Text)) }
+foreach ($f in $wdAst.FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -in 'Get-WatchdogAction', 'Get-WatchdogCollectorStaleSeconds' }, $true)) { . ([scriptblock]::Create($f.Extent.Text)) }
 $ok = @{ Installed = $true; StartupOn = $true; ExitedByUser = $false; Running = $true; HeartbeatAge = 20; Responding = $true; WasStale = $false }
 function Wd($over) { $a = $ok.Clone(); foreach ($k in $over.Keys) { $a[$k] = $over[$k] }; (Get-WatchdogAction @a).action }
 Check 'watchdog: widget gone -> start it' ((Wd @{ Running = $false }) -eq 'start') (Wd @{ Running = $false })
@@ -562,6 +562,17 @@ Check 'watchdog: stale heartbeat once after sleep, responding -> wait (no restar
 Check 'watchdog: stale twice in a row -> replace' ((Wd @{ HeartbeatAge = 600; WasStale = $true }) -eq 'replace') ''
 Check 'watchdog: stale and not responding -> replace' ((Wd @{ HeartbeatAge = 600; Responding = $false }) -eq 'replace') ''
 Check 'watchdog: not responding but heartbeat fresh -> nothing' ((Wd @{ Responding = $false }) -eq 'none') ''
+Check 'watchdog: live UI with stale collector heartbeat waits once, then replaces on second stale check (#684)' (
+    (Wd @{ CollectorHeartbeatAge = 600 }) -eq 'none' -and
+    (& { $a = $ok.Clone(); $a.CollectorHeartbeatAge = 600; (Get-WatchdogAction @a).stale }) -and
+    (Wd @{ CollectorHeartbeatAge = 600; WasStale = $true }) -eq 'replace' -and
+    (Wd @{ CollectorHeartbeatAge = 60; WasStale = $true }) -eq 'none' -and
+    (Wd @{ CollectorHeartbeatAge = -1; WasStale = $true }) -eq 'none') ''
+$wdPollDir = Join-Path $Root 'wd-poll'; [void](New-Item -ItemType Directory -Path $wdPollDir -Force)
+$wdStaleDef = Get-WatchdogCollectorStaleSeconds $wdPollDir
+[IO.File]::WriteAllText((Join-Path $wdPollDir 'settings.json'), '{"poll":600}', $utf8)
+$wdStale600 = Get-WatchdogCollectorStaleSeconds $wdPollDir
+Check 'watchdog: collector stale threshold scales with configured poll interval (default 360 s, 600 s poll -> 1800 s)' ($wdStaleDef -eq 360 -and $wdStale600 -eq 1800) "def=$wdStaleDef p600=$wdStale600"
 Check 'widget (source check: WPF wiring): Exit leaves the marker, start clears it, UI writes a heartbeat' ($src -match '(?s)function Stop-Widget \{.*?ExitMarkerPath.*?\n\}' -and $src -match 'Remove-Item -LiteralPath \$script:ExitMarkerPath' -and $src -match '(?s)RenderTimer\.add_Tick\(\{.*?Write-Heartbeat') ''
 $pr = { param($exited, $done) @([pscustomobject]@{ HasExited = $exited }, [pscustomobject]@{ IsCompleted = $done }) }
 $b1 = & $pr $false $false; $b2 = & $pr $true $false; $b3 = & $pr $true $true

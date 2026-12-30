@@ -985,53 +985,62 @@ function Get-PantheonScoreState($Folder, [bool]$Refresh, [long]$Now, $Endpoint =
     return $result
 }
 
+function Write-PantheonCollectorHeartbeat([string]$Folder) {
+    if (-not $Folder) { return }
+    try { [IO.File]::WriteAllText((Join-Path $Folder 'collector-heartbeat'), [DateTime]::UtcNow.ToString('o')) } catch { $null = $_ }
+}
+
 function Get-PantheonSnapshot([bool]$Refresh) {
     $folder = Join-Path $env:LOCALAPPDATA 'PantheonWidget'
     [void][IO.Directory]::CreateDirectory($folder)
-    $state = [ordered]@{ schema_version=1; status='ok'; message=''; seats=@() }
-    $token = Get-PantheonToken
-    if ($null -eq $token) {
-        $state.status = 'no_token'
-        $state.message = 'Create a read-only Olympus token under Settings > AI tool access (olympus.read), then add it here.'
-        return $state
-    }
-    try { $seats = @(Get-PantheonRegistry $folder $Refresh) }
-    catch {
-        Write-PantheonWarn 'registry' $_
-        $state.status = 'error'
-        $state.message = if ($_.Exception.Message -like '*Invalid seat registry:*') { $_.Exception.Message }
-            else { 'Seat list unavailable. Add seats.json in %LOCALAPPDATA%\PantheonWidget (or set seats_file in settings.json), sign in to GitHub CLI, or set PANTHEON_REGISTRY_DIR.' }
-        return $state
-    }
-    $endpoints = Get-PantheonEndpoints $folder
-    $file = Join-Path $folder 'seat-readings.json'
-    $previous = Read-PantheonCache $file
-    if (-not $endpoints.olympus.ok) {
-        $state.status = 'error'
-        $state.message = $endpoints.olympus.error
-        $readings = @()
-    } else {
-        try { $readings = @(Get-PantheonReadings $token $endpoints.olympus.url) }
-        catch {
-            Write-PantheonWarn 'olympus' $_
-            if (Test-PantheonRefused $_) {
-                $state.status = 'unauthorized'; $state.message = 'Olympus refused the token. Add a current read-only token with olympus.read access.'
-            } else {
-                $state.status = 'error'; $state.message = 'Olympus readings unavailable. Check the connection, then refresh.'
-            }
-            $readings = @()
+    try {
+        $state = [ordered]@{ schema_version=1; status='ok'; message=''; seats=@() }
+        $token = Get-PantheonToken
+        if ($null -eq $token) {
+            $state.status = 'no_token'
+            $state.message = 'Create a read-only Olympus token under Settings > AI tool access (olympus.read), then add it here.'
+            return $state
         }
+        try { $seats = @(Get-PantheonRegistry $folder $Refresh) }
+        catch {
+            Write-PantheonWarn 'registry' $_
+            $state.status = 'error'
+            $state.message = if ($_.Exception.Message -like '*Invalid seat registry:*') { $_.Exception.Message }
+                else { 'Seat list unavailable. Add seats.json in %LOCALAPPDATA%\PantheonWidget (or set seats_file in settings.json), sign in to GitHub CLI, or set PANTHEON_REGISTRY_DIR.' }
+            return $state
+        }
+        $endpoints = Get-PantheonEndpoints $folder
+        $file = Join-Path $folder 'seat-readings.json'
+        $previous = Read-PantheonCache $file
+        if (-not $endpoints.olympus.ok) {
+            $state.status = 'error'
+            $state.message = $endpoints.olympus.error
+            $readings = @()
+        } else {
+            try { $readings = @(Get-PantheonReadings $token $endpoints.olympus.url) }
+            catch {
+                Write-PantheonWarn 'olympus' $_
+                if (Test-PantheonRefused $_) {
+                    $state.status = 'unauthorized'; $state.message = 'Olympus refused the token. Add a current read-only token with olympus.read access.'
+                } else {
+                    $state.status = 'error'; $state.message = 'Olympus readings unavailable. Check the connection, then refresh.'
+                }
+                $readings = @()
+            }
+        }
+        $now = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
+        $state.seats = @(Get-PantheonRows $seats $readings $previous.seats $now ($state.status -ne 'ok'))
+        if ($state.status -eq 'ok') { Write-PantheonCache $file @{ seats=$state.seats } }
+        try { $scores = Get-PantheonScoreState $folder $Refresh $now $endpoints.dashboard }
+        catch { Write-PantheonWarn 'scores' $_; $scores = @{ status='unavailable'; message='Scores for today are unavailable right now.'; byId=@{} } }
+        $state.scoresStatus = $scores.status
+        $state.scoresMessage = $scores.message
+        # Both Antigravity pool rows belong to one seat, so they share its score.
+        foreach ($row in $state.seats) { $row | Add-Member -NotePropertyName score -NotePropertyValue $scores.byId[[string]$row.seatId] -Force }
+        return $state
+    } finally {
+        Write-PantheonCollectorHeartbeat $folder
     }
-    $now = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
-    $state.seats = @(Get-PantheonRows $seats $readings $previous.seats $now ($state.status -ne 'ok'))
-    if ($state.status -eq 'ok') { Write-PantheonCache $file @{ seats=$state.seats } }
-    try { $scores = Get-PantheonScoreState $folder $Refresh $now $endpoints.dashboard }
-    catch { Write-PantheonWarn 'scores' $_; $scores = @{ status='unavailable'; message='Scores for today are unavailable right now.'; byId=@{} } }
-    $state.scoresStatus = $scores.status
-    $state.scoresMessage = $scores.message
-    # Both Antigravity pool rows belong to one seat, so they share its score.
-    foreach ($row in $state.seats) { $row | Add-Member -NotePropertyName score -NotePropertyValue $scores.byId[[string]$row.seatId] -Force }
-    return $state
 }
 
 if ($MyInvocation.InvocationName -ne '.') {

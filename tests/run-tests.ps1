@@ -7,10 +7,15 @@
 .DESCRIPTION
     Simulated tests only: fixture readings and fake collectors, no network, nothing installed.
     Run it in Windows PowerShell 5.1 (it needs WPF):
-        powershell -NoProfile -ExecutionPolicy Bypass -File tests\run-tests.ps1 [-Suite All|Core|Pantheon]
-    -Suite runs one widget's suite (the shared checks always run). An installed, running widget can stay open (own app name, mutex and LOCALAPPDATA).
+        powershell -NoProfile -ExecutionPolicy Bypass -File tests\run-tests.ps1 [-Suite All|Core|Pantheon] [-Filter <text>]
+    -Suite runs one widget's suite (the shared checks always run). -Filter runs only checks whose name matches
+    <text> (case-insensitive substring or wildcard) and skips the slow shared and unrelated subprocess checks.
+    An installed, running widget can stay open (own app name, mutex and LOCALAPPDATA).
 #>
-param([ValidateSet('All', 'Core', 'Pantheon')][string]$Suite = 'All')
+param(
+    [ValidateSet('All', 'Core', 'Pantheon')][string]$Suite = 'All',
+    [string]$Filter = ''
+)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 $work = Join-Path ([IO.Path]::GetTempPath()) ('usage-widget-tests-' + [Guid]::NewGuid().ToString('N').Substring(0, 8))
@@ -24,6 +29,7 @@ function Invoke-Child {
     & $Exe @ArgList 2>&1
 }
 
+if ([string]::IsNullOrWhiteSpace($Filter)) {
 & $ps -NoProfile -ExecutionPolicy Bypass -File (Join-Path $root 'tools\sync.ps1') -Check
 if ($LASTEXITCODE -ne 0) { $fail++ }
 # sync.ps1 must refuse non-UTF-8 .ps1 files without rewriting them to U+FFFD and must ignore scripts under dist/.
@@ -250,18 +256,41 @@ exit 0
         Write-Host "FAIL widget-release-update.sh guard (asciiLf=$shAsciiLf synRc=$shSynRc testRc=$shTestRc) $shTestOut"; $fail++
     } else { Write-Host 'POSIX release updater tests OK (ASCII/LF, syntax, SIGTERM exit, anchored crontab)' }
 }
+}
 
 $suites = @(
     @{ name = 'Core'; file = 'test-widget-core.ps1'; dir = 'pantheon-widget' },
     @{ name = 'Pantheon'; file = 'test-pantheon.ps1'; dir = 'pantheon-widget' }
 )
+$matchedTotal = 0
 foreach ($s in @($suites | Where-Object { $Suite -eq 'All' -or $_.name -eq $Suite })) {
-    $out = Invoke-Child $ps @('-NoProfile', '-STA', '-ExecutionPolicy', 'Bypass', '-File', (Join-Path $PSScriptRoot $s.file), '-Dir', (Join-Path $root $s.dir), '-Root', (Join-Path $work $s.name)) | Out-String -Width 250
+    $suiteArgs = @('-NoProfile', '-STA', '-ExecutionPolicy', 'Bypass', '-File', (Join-Path $PSScriptRoot $s.file), '-Dir', (Join-Path $root $s.dir), '-Root', (Join-Path $work $s.name))
+    if (-not [string]::IsNullOrWhiteSpace($Filter)) { $suiteArgs += @('-Filter', $Filter) }
+    $out = Invoke-Child $ps $suiteArgs | Out-String -Width 250
     $sum = [regex]::Match($out, 'PASS=(\d+) FAIL=(\d+)')
     if (-not $sum.Success) { Write-Host $out; Write-Host "FAIL $($s.name) suite did not finish"; $fail++; continue }
+    $pCnt = [int]$sum.Groups[1].Value; $fCnt = [int]$sum.Groups[2].Value
+    $matchedTotal += ($pCnt + $fCnt)
+    if (-not [string]::IsNullOrWhiteSpace($Filter)) {
+        ($out -split "`r?`n") | Where-Object { $_ -match '^PASS\s' } | ForEach-Object { Write-Host $_.TrimEnd() }
+    }
     ($out -split "`r?`n") | Where-Object { $_ -match '^FAIL\s' } | ForEach-Object { Write-Host $_.TrimEnd() }
-    Write-Host ('{0,-11} {1} passed, {2} failed' -f $s.name, $sum.Groups[1].Value, $sum.Groups[2].Value)
-    if ([int]$sum.Groups[2].Value -gt 0) { $fail++ }
+    Write-Host ('{0,-11} {1} passed, {2} failed' -f $s.name, $pCnt, $fCnt)
+    if ($fCnt -gt 0) { $fail++ }
+}
+if (-not [string]::IsNullOrWhiteSpace($Filter) -and $matchedTotal -eq 0) {
+    Write-Host "FAIL no checks matched -Filter '$Filter'"
+    $fail++
+}
+if ([string]::IsNullOrWhiteSpace($Filter)) {
+    $fltHit = Invoke-Child $ps @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $PSCommandPath, '-Suite', 'Pantheon', '-Filter', 'duplicate seat ids') | Out-String -Width 250
+    $fltHitRc = $LASTEXITCODE
+    $fltMiss = Invoke-Child $ps @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $PSCommandPath, '-Suite', 'Pantheon', '-Filter', '__no_matching_check_674__') | Out-String -Width 250
+    $fltMissRc = $LASTEXITCODE
+    if ($fltHitRc -ne 0 -or $fltHit -notmatch 'Pantheon\s+1 passed, 0 failed' -or $fltMissRc -eq 0 -or $fltMiss -notmatch 'FAIL no checks matched') {
+        Write-Host "FAIL single-test -Filter guard (hitRc=$fltHitRc missRc=$fltMissRc)"
+        $fail++
+    } else { Write-Host 'Single-test -Filter OK (runs matching check alone and fails on zero matches)' }
 }
 Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue
 if ($fail -gt 0) { Write-Host 'Some checks failed.'; exit 1 }

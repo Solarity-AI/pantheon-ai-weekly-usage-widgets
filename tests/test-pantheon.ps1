@@ -1,9 +1,13 @@
 ﻿# SPDX-FileCopyrightText: 2026 Solarity AI LLC <https://solarityai.com>
 # SPDX-License-Identifier: LicenseRef-Solarity-AI-Use
-param([string]$Dir, [string]$Root)
+param([string]$Dir, [string]$Root, [string]$Filter = '')
 $ErrorActionPreference = 'Stop'
 $checks = New-Object System.Collections.ArrayList
+$filterPattern = if ([string]::IsNullOrWhiteSpace($Filter)) { '' } elseif ($Filter -match '[*?]') { $Filter } else { "*$Filter*" }
+function Test-FilterMatch([string]$Name) { return (-not $filterPattern) -or ($Name -ilike $filterPattern) }
+function Test-FilterMatchesAny([string[]]$Names) { if (-not $filterPattern) { return $true }; foreach ($n in $Names) { if ($n -ilike $filterPattern) { return $true } }; return $false }
 function Check($name, [bool]$ok, $detail) {
+    if (-not (Test-FilterMatch $name)) { return }
     [void]$checks.Add([pscustomobject]@{ Name=$name; OK=$ok; Detail="$detail" })
 }
 [void][IO.Directory]::CreateDirectory($Root)
@@ -606,6 +610,12 @@ try {
             $storedPool.stale -and $storedPool.weekly -eq 30 -and $storedPool.lastRead -eq $now-30) $storedPool.lastRead
     } finally { $process.Dispose() }
     # Same live collector and CLI used by the installed widget, with the HTTP transport stubbed above.
+    if (Test-FilterMatchesAny @(
+        'snapshot command exits successfully with exactly the two PNGs',
+        'snapshot overview.png decodes as a nonblank PNG',
+        'snapshot pill.png decodes as a nonblank PNG',
+        'snapshot overview fills the primary work area and pill stays taskbar sized',
+        'repeat snapshot reflects a smaller live roster')) {
     $snapDir = Join-Path $Root 'snapshot [fixture]'
     $widget = Join-Path $Dir 'pantheon-widget.ps1'
     & $widget -Snapshot $snapDir
@@ -644,6 +654,7 @@ try {
     } finally {
         Write-PantheonCache (Join-Path $Root 'accounts.json') $registry
         $null = Get-PantheonRegistry (Join-Path $env:LOCALAPPDATA 'PantheonWidget') $true
+    }
     }
     $env:PANTHEON_REGISTRY_DIR = Join-Path $Root 'unavailable-checkout'
     $cached = Get-PantheonSnapshot $true
@@ -753,7 +764,17 @@ try {
     $env:PANTHEON_REGISTRY_DIR = $originalRegistry
 }
 . (Join-Path $PSScriptRoot 'test-pantheon-alerts.ps1')
-. (Join-Path $PSScriptRoot 'test-pantheon-view.ps1')
+$runViewTests = (-not $filterPattern) -or
+    (([IO.File]::ReadAllText((Join-Path $PSScriptRoot 'test-pantheon-view.ps1')) + "`n" + [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'test-pantheon-pill.ps1'))) -ilike $filterPattern)
+if ($runViewTests) {
+    . (Join-Path $PSScriptRoot 'test-pantheon-view.ps1')
+} else {
+    $wAst = [Management.Automation.Language.Parser]::ParseFile((Join-Path $Dir 'pantheon-widget.ps1'), [ref]$null, [ref]$null)
+    $wWant = 'ConvertTo-UtcTime', 'ConvertTo-Unix', 'Test-QuotaPercentDecimal', 'Format-QuotaPercent', 'Format-UsedShare'
+    foreach ($fn in $wAst.FindAll({ param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $wWant -contains $n.Name }, $true)) { . ([scriptblock]::Create($fn.Extent.Text)) }
+    $script:Inv = [Globalization.CultureInfo]::InvariantCulture
+    . (Join-Path $Dir 'pantheon-view.ps1')
+}
 # Fixed instants with an explicit zone keep clock assertions independent of the runner's zone, while the default call
 # verifies that omitted zones format in the PC's local time (#639).
 $noon = [DateTimeOffset]::Parse('2026-01-12T18:00:00Z').ToUnixTimeSeconds()
@@ -862,6 +883,7 @@ $onlyUnread = @(Get-PantheonRows $grokSeat @($unreadGrok) @() $now $false)
 Check 'a Kronos seat with only an unreadable push stays listed with the reader''s error' (
     $onlyUnread.Count -eq 1 -and $onlyUnread[0].stale -and $onlyUnread[0].staleCause -eq 'reader failed on east') "$($onlyUnread[0].staleCause)"
 $failed = @($checks | Where-Object { -not $_.OK })
+if ($filterPattern) { foreach ($check in @($checks | Where-Object { $_.OK })) { Write-Host "PASS $($check.Name)" } }
 foreach ($check in $failed) { Write-Host "FAIL $($check.Name): $($check.Detail)" }
 Write-Host ("PASS={0} FAIL={1}" -f ($checks.Count-$failed.Count), $failed.Count)
 if ($failed.Count -gt 0) { exit 1 }

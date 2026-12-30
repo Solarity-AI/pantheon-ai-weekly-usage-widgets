@@ -25,8 +25,11 @@ Run them from the repo root exactly as written: forward slashes work in Git Bash
   warning locally (never in CI).
 - `powershell -NoProfile -ExecutionPolicy Bypass -File tests/run-tests.ps1 -Suite Core` (or `-Suite Pantheon`; no
   `-Suite` runs both): `tools/sync.ps1 -Check`, link checks, the version and packaging check, the release updater test,
-  then the simulated test suites (fixture readings and fake collectors, no network). An installed, running widget can
-  stay open: the tests use their own app name, mutex and `LOCALAPPDATA`, so never stop or uninstall the user's widget.
+  then the simulated test suites (fixture readings and fake collectors, no network). Add `-Filter '<text>'` to run only
+  checks whose name matches `<text>` (case-insensitive substring or wildcard) and skip the slow shared and unrelated
+  subprocess blocks (for example, `tests/run-tests.ps1 -Suite Pantheon -Filter 'duplicate seat ids'`). An installed,
+  running widget can stay open: the tests use their own app name, mutex and `LOCALAPPDATA`, so never stop or uninstall
+  the user's widget.
 - `powershell -NoProfile -ExecutionPolicy Bypass -File tools/sync.ps1`: regenerates the `WidgetStrip.cs` block in
   `pantheon-widget/pantheon-widget.ps1` and the copied release updater, and checks every script parses and has a BOM;
   add `-Check` to change nothing and only report.
@@ -45,8 +48,8 @@ Run them from the repo root exactly as written: forward slashes work in Git Bash
 
 ## Which check
 
-There is no single-test command; the smallest check per change (run each script with the
-`powershell -NoProfile -ExecutionPolicy Bypass -File` prefix above):
+Smallest check per change (run each script with the `powershell -NoProfile -ExecutionPolicy Bypass -File` prefix above;
+add `-Filter '<text>'` to `tests/run-tests.ps1` to run a single check in seconds while iterating):
 
 - Any `.ps1` edit: `tools/sync.ps1 -Check` (3 s): parse errors, BOM, generated parts up to date.
 - `shared/widget-release-update.ps1`: `tools/sync.ps1`, then `tests/widget-release-update-test.ps1 -Script shared/widget-release-update.ps1`.

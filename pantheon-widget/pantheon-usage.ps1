@@ -104,31 +104,94 @@ function ConvertFrom-PantheonRedeemableResets($Reading, [string]$Tool) {
     return [pscustomobject]@{ status='unreadable'; count=$null; expiresAt=$null; source='Olympus did not report redeemable resets' }
 }
 
+function Get-PantheonPropValue($Obj, [string]$Name) {
+    if ($null -eq $Obj) { return @{ present = $false; value = $null } }
+    if ($Obj -is [Collections.IDictionary]) {
+        if ($Obj.Contains($Name)) { return @{ present = $true; value = $Obj[$Name] } }
+        return @{ present = $false; value = $null }
+    }
+    $p = $Obj.PSObject.Properties[$Name]
+    if ($null -ne $p) { return @{ present = $true; value = $p.Value } }
+    return @{ present = $false; value = $null }
+}
+
 function ConvertFrom-PantheonRegistry($Registry, $Machines) {
     $tools = @{ anthropic = 'claude'; openai = 'codex'; google = 'antigravity'; xai = 'grok' }
-    if ($Registry.accounts -isnot [array]) { throw 'Invalid Company Dashboard seat registry.' }
+    $accProp = Get-PantheonPropValue $Registry 'accounts'
+    if (-not $accProp.present -or $accProp.value -isnot [array]) {
+        throw 'Invalid seat registry: accounts.json is missing array field "accounts".'
+    }
     $machineById = @{}
-    foreach ($machine in $Machines.machines) {
-        if ($machine.id) { $machineById[[string]$machine.id] = $machine }
+    if ($null -ne $Machines) {
+        $sameObj = [object]::ReferenceEquals($Registry, $Machines)
+        $mProp = Get-PantheonPropValue $Machines 'machines'
+        if (-not $sameObj -and (-not $mProp.present -or $mProp.value -isnot [array])) {
+            throw 'Invalid seat registry: machines.json is missing array field "machines".'
+        }
+        if ($mProp.present -and $null -ne $mProp.value -and $mProp.value -isnot [array]) {
+            throw 'Invalid seat registry: field "machines" must be an array.'
+        }
+        if ($mProp.value -is [array]) {
+            for ($mi = 0; $mi -lt $mProp.value.Count; $mi++) {
+                $machine = $mProp.value[$mi]
+                if ($null -eq $machine -or ($machine -isnot [Management.Automation.PSCustomObject] -and $machine -isnot [Collections.IDictionary])) {
+                    throw "Invalid seat registry: machines[$mi] must be an object."
+                }
+                $mIdProp = Get-PantheonPropValue $machine 'id'
+                if (-not $mIdProp.present -or $mIdProp.value -isnot [string] -or -not $mIdProp.value.Trim()) {
+                    throw "Invalid seat registry: machines[$mi].id is missing or not a string."
+                }
+                $mNameProp = Get-PantheonPropValue $machine 'name'
+                if ($mNameProp.present -and $null -ne $mNameProp.value -and $mNameProp.value -isnot [string]) {
+                    throw "Invalid seat registry: machines[$mi].name must be a string."
+                }
+                $machineById[[string]$mIdProp.value] = $machine
+            }
+        }
     }
     $seen = @{}
-    foreach ($account in $Registry.accounts) {
-        $id = [string]$account.id
-        $tool = $tools[[string]$account.provider]
-        if ($id -notmatch '^[a-z0-9]+(-[a-z0-9]+)*$' -or $seen.ContainsKey($id) -or
-                -not $account.label -or -not $tool) { throw 'Invalid Company Dashboard seat.' }
+    for ($ai = 0; $ai -lt $accProp.value.Count; $ai++) {
+        $account = $accProp.value[$ai]
+        if ($null -eq $account -or ($account -isnot [Management.Automation.PSCustomObject] -and $account -isnot [Collections.IDictionary])) {
+            throw "Invalid seat registry: accounts[$ai] must be an object."
+        }
+        $idProp = Get-PantheonPropValue $account 'id'
+        $id = if ($idProp.present -and $idProp.value -is [string]) { $idProp.value } else { '' }
+        if ($id -notmatch '^[a-z0-9]+(-[a-z0-9]+)*$') {
+            throw "Invalid seat registry: accounts[$ai].id is missing or invalid."
+        }
+        if ($seen.ContainsKey($id)) {
+            throw "Invalid seat registry: duplicate accounts[$ai].id '$id'."
+        }
+        $labelProp = Get-PantheonPropValue $account 'label'
+        if (-not $labelProp.present -or $labelProp.value -isnot [string] -or -not $labelProp.value.Trim()) {
+            throw "Invalid seat registry: accounts[$ai].label is missing or not a string (seat '$id')."
+        }
+        $provProp = Get-PantheonPropValue $account 'provider'
+        $tool = if ($provProp.present -and $provProp.value -is [string]) { $tools[$provProp.value] } else { $null }
+        if (-not $tool) {
+            throw "Invalid seat registry: accounts[$ai].provider is missing or unsupported (seat '$id')."
+        }
+        $machProp = Get-PantheonPropValue $account 'machines'
+        if ($machProp.present -and $null -ne $machProp.value -and $machProp.value -isnot [array]) {
+            throw "Invalid seat registry: accounts[$ai].machines must be an array (seat '$id')."
+        }
+        $ocProp = Get-PantheonPropValue $account 'olympusCollectors'
+        if ($ocProp.present -and $null -ne $ocProp.value -and $ocProp.value -isnot [Management.Automation.PSCustomObject] -and $ocProp.value -isnot [Collections.IDictionary]) {
+            throw "Invalid seat registry: accounts[$ai].olympusCollectors must be an object (seat '$id')."
+        }
         $seen[$id] = $true
-        $names = foreach ($key in $account.machines) {
+        $names = foreach ($key in @($machProp.value)) {
             $machine = $machineById[[string]$key]
             if ($machine.name) { [string]$machine.name } else { [string]$key }
         }
-        $machineCollectors = foreach ($key in $account.machines) {
+        $machineCollectors = foreach ($key in @($machProp.value)) {
             $machine = $machineById[[string]$key]
             if ($machine.olympusCollector) { $machine.olympusCollector }
             foreach ($alias in $machine.formerCollectorNames) { if ($alias) { $alias } }
         }
         # A quotas collector renamed in Olympus (Zeus Team -> Zeus) keeps its other names in otherNames.quotas.
-        $oc = $account.olympusCollectors
+        $oc = $ocProp.value
         $quotas = if ($null -ne $oc) { [string]$oc.quotas } else { '' }
         $other = if ($null -ne $oc) {
             if ($oc -is [Collections.IDictionary]) { $oc['otherNames'] }
@@ -140,7 +203,7 @@ function ConvertFrom-PantheonRegistry($Registry, $Machines) {
             else { @() }
         } else { @() }
         $collectors = @(@($quotas) + $otherQuotas | Where-Object { $_ })
-        [pscustomobject]@{ id=$id; name=[string]$account.label; tool=$tool
+        [pscustomobject]@{ id=$id; name=[string]$labelProp.value; tool=$tool
             collector=$quotas; collectors=$collectors
             machineCollectors=@($machineCollectors); machine=($names -join ', ') }
     }
@@ -151,7 +214,7 @@ function ConvertFrom-PantheonRegistry($Registry, $Machines) {
 # - Standalone object shape: {"seats":[...], "machines":[...]} (tool/provider and name/label both accepted)
 # - Top-level JSON array:   [{"id":"alpha","name":"Alpha","tool":"claude","collector":"pc-1","machine":"Office"}]
 function ConvertFrom-PantheonSeatList($Raw) {
-    if ($null -eq $Raw) { throw 'Invalid local seat list file.' }
+    if ($null -eq $Raw) { throw 'Invalid seat registry: seat list file is empty or unreadable.' }
     if ($Raw -isnot [array] -and $Raw.PSObject.Properties['accounts']) {
         return @(ConvertFrom-PantheonRegistry $Raw $Raw)
     }
@@ -163,7 +226,7 @@ function ConvertFrom-PantheonSeatList($Raw) {
         $items = @($Raw.seats)
         if ($Raw.PSObject.Properties['machines'] -and $Raw.machines -is [array]) { $machinesList = @($Raw.machines) }
     } else {
-        throw 'Invalid local seat list file.'
+        throw 'Invalid seat registry: seat list must be an array or object with "seats" or "accounts".'
     }
     $toolMap = @{
         claude = 'claude'; anthropic = 'claude'
@@ -176,8 +239,9 @@ function ConvertFrom-PantheonSeatList($Raw) {
         if ($machine -and $machine.id) { $machineById[[string]$machine.id] = $machine }
     }
     $seen = @{}
-    foreach ($entry in $items) {
-        if ($null -eq $entry) { throw 'Invalid local seat entry.' }
+    for ($si = 0; $si -lt $items.Count; $si++) {
+        $entry = $items[$si]
+        if ($null -eq $entry) { throw "Invalid seat registry: seats[$si] must be an object." }
         $id = [string]$entry.id
         $name = if ($entry.PSObject.Properties['label'] -and $entry.label) { ([string]$entry.label).Trim() }
             elseif ($entry.PSObject.Properties['name'] -and $entry.name) { ([string]$entry.name).Trim() }
@@ -186,9 +250,10 @@ function ConvertFrom-PantheonSeatList($Raw) {
             elseif ($entry.PSObject.Properties['provider'] -and $entry.provider) { ([string]$entry.provider).Trim().ToLowerInvariant() }
             else { '' }
         $tool = $toolMap[$rawTool]
-        if ($id -notmatch '^[a-z0-9]+(-[a-z0-9]+)*$' -or $seen.ContainsKey($id) -or -not $name -or -not $tool) {
-            throw 'Invalid local seat entry.'
-        }
+        if ($id -notmatch '^[a-z0-9]+(-[a-z0-9]+)*$') { throw "Invalid seat registry: seats[$si].id is missing or invalid." }
+        if ($seen.ContainsKey($id)) { throw "Invalid seat registry: duplicate seats[$si].id '$id'." }
+        if (-not $name) { throw "Invalid seat registry: seats[$si].name (or label) is missing (seat '$id')." }
+        if (-not $tool) { throw "Invalid seat registry: seats[$si].tool (or provider) is missing or unsupported (seat '$id')." }
         $seen[$id] = $true
         $oc = if ($entry.PSObject.Properties['olympusCollectors']) { $entry.olympusCollectors } else { $null }
         $quotas = if ($null -ne $oc -and $oc.quotas) { [string]$oc.quotas }
@@ -340,6 +405,7 @@ function Get-PantheonRegistry($Folder, [bool]$Refresh) {
             return $seats
         } catch {
             if ($null -ne $cached.seats) { return $cached.seats }
+            if ($_.Exception.Message -like 'Invalid seat registry:*') { throw "Could not read the local seat list file: $($_.Exception.Message)" }
             throw 'Could not read the local seat list file configured in seats_file or PANTHEON_SEATS_FILE.'
         }
     }
@@ -365,6 +431,7 @@ function Get-PantheonRegistry($Folder, [bool]$Refresh) {
             return $seats
         } catch {
             if ($null -ne $cached.seats) { return $cached.seats }
+            if ($_.Exception.Message -like 'Invalid seat registry:*') { throw "Could not read seats.json: $($_.Exception.Message)" }
             throw 'Could not read seats.json. Fix the JSON format or remove it to use another seat source.'
         }
     }
@@ -379,6 +446,7 @@ function Get-PantheonRegistry($Folder, [bool]$Refresh) {
         return $seats
     } catch {
         if ($null -ne $cached.seats) { return $cached.seats }
+        if ($_.Exception.Message -like 'Invalid seat registry:*') { throw $_.Exception.Message }
         throw 'Create seats.json in %LOCALAPPDATA%\PantheonWidget (or set seats_file in settings.json), sign in to GitHub CLI with access to Company Dashboard, or set PANTHEON_REGISTRY_DIR.'
     }
 }
@@ -930,7 +998,9 @@ function Get-PantheonSnapshot([bool]$Refresh) {
     try { $seats = @(Get-PantheonRegistry $folder $Refresh) }
     catch {
         Write-PantheonWarn 'registry' $_
-        $state.status = 'error'; $state.message = 'Seat list unavailable. Add seats.json in %LOCALAPPDATA%\PantheonWidget (or set seats_file in settings.json), sign in to GitHub CLI, or set PANTHEON_REGISTRY_DIR.'
+        $state.status = 'error'
+        $state.message = if ($_.Exception.Message -like '*Invalid seat registry:*') { $_.Exception.Message }
+            else { 'Seat list unavailable. Add seats.json in %LOCALAPPDATA%\PantheonWidget (or set seats_file in settings.json), sign in to GitHub CLI, or set PANTHEON_REGISTRY_DIR.' }
         return $state
     }
     $endpoints = Get-PantheonEndpoints $folder

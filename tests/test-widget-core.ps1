@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: LicenseRef-Solarity-AI-Use
 # SIMULATED tests for the widget core (pantheon-widget.ps1): its helper functions, settings, history, alerts, card
 # layout, installer, watchdog, --render, --probe and start-up. Fixture data only; no network.
-param([string]$Dir, [string]$Root)
+param([string]$Dir, [string]$Root, [string]$Filter = '')
 $ErrorActionPreference = 'Stop'
 $Widget = Join-Path $Dir 'pantheon-widget.ps1'
 $utf8 = New-Object Text.UTF8Encoding($false)
@@ -10,7 +10,10 @@ if (Test-Path $Root) { Remove-Item $Root -Recurse -Force }
 [void](New-Item -ItemType Directory -Path $Root -Force)
 $results = New-Object System.Collections.ArrayList
 $src1 = Get-Content $Widget -Raw
-function Check($name, [bool]$ok, $detail) { [void]$results.Add([pscustomobject]@{ Result = $(if ($ok) { 'PASS' } else { 'FAIL' }); Check = $name; Detail = "$detail" }) }
+$filterPattern = if ([string]::IsNullOrWhiteSpace($Filter)) { '' } elseif ($Filter -match '[*?]') { $Filter } else { "*$Filter*" }
+function Test-FilterMatch([string]$Name) { return (-not $filterPattern) -or ($Name -ilike $filterPattern) }
+function Test-FilterMatchesAny([string[]]$Names) { if (-not $filterPattern) { return $true }; foreach ($n in $Names) { if ($n -ilike $filterPattern) { return $true } }; return $false }
+function Check($name, [bool]$ok, $detail) { if (-not (Test-FilterMatch $name)) { return }; [void]$results.Add([pscustomobject]@{ Result = $(if ($ok) { 'PASS' } else { 'FAIL' }); Check = $name; Detail = "$detail" }) }
 # A child process with its stderr merged into the output: under 'Stop', a 2>&1 native call's first stderr line would end this suite (#568).
 function Invoke-Child([string]$Exe, [object[]]$ArgList) { $ErrorActionPreference = 'Continue'; & $Exe @ArgList 2>&1 }
 
@@ -565,6 +568,7 @@ $b1 = & $pr $false $false; $b2 = & $pr $true $false; $b3 = & $pr $true $true
 Check 'widget: collector timeout also covers an exited collector whose output pipe is still held (#73: behavior)' ((Test-CollectorBusy $b1[0] $b1[1]) -and (Test-CollectorBusy $b2[0] $b2[1]) -and -not (Test-CollectorBusy $b3[0] $b3[1]) -and $src.Contains('if (Test-CollectorBusy $p $script:ProcOut)')) ''
 
 # ---- collector timeout stops the whole process tree (#23), including children left by an exited collector
+if (Test-FilterMatchesAny @('collector timeout: parent and child both stopped', 'collector timeout: child left by an exited collector stopped', 'QA-04 #92: uninstall.ps1 stops the widget and its collector child', 'QA-04 #92: install.ps1 stops the widget and its collector child')) {
 foreach ($f in $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Stop-ProcessTree' }, $true)) { . ([scriptblock]::Create($f.Extent.Text)) }
 $ps = Join-Path $PSHOME 'powershell.exe'
 function Get-Children([int]$id) { @(Get-CimInstance Win32_Process -Filter "ParentProcessId = $id" -ErrorAction SilentlyContinue | ForEach-Object { [int]$_.ProcessId }) }
@@ -598,6 +602,7 @@ foreach ($sp in @('uninstall.ps1', 'install.ps1')) {
         foreach ($id in $t4.kids) { Stop-Process -Id $id -Force -ErrorAction SilentlyContinue }
         Check "QA-04 #92: $sp stops the widget and its collector child" ($t4.kids.Count -ge 1 -and $alive4.Count -eq 0 -and -not $e4 -and $sSrc.Contains('try { Stop-ProcessTree ([int]$p.ProcessId)')) "kids=$($t4.kids -join ',') alive=$($alive4 -join ',') $e4"
     }
+}
 }
 
 # ---- QA bug hunt 2026-11-16 (#30, #31, #35, #37, #38): code paths that need Windows, checked in the source
@@ -724,16 +729,33 @@ $script:AppDir = $saveAppDir; $script:LogPath = Join-Path $Root 'widget.log'
 Remove-Item function:Update-Placement
 
 # ---- --render: PNGs of every fixture, nothing written to the real widget folder
-$rdOut = Join-Path $Root 'render'; $rdLad = Join-Path $Root 'render-lad'; [void](New-Item -ItemType Directory -Path $rdLad -Force)
 $saveLad = $env:LOCALAPPDATA
+$brXaml = [regex]::Match($src1, '(?s)<MenuItem x:Name="MenuAbout".*?<MenuItem x:Name="MenuExit"').Value
+Check 'brand: the menu has "by Solarity AI" right before Exit, opening https://solarityai.com' ($brXaml -match 'x:Name="MenuBrand"' -and $src1 -match "(?m)^\`$script:BrandUrl\s*=\s*'https://solarityai\.com'" -and $src1 -match "\`$m\.MenuBrand\.add_Click\(\{ try \{ Start-Process \`$script:BrandUrl" -and $src1 -match "'by Solarity AI ' \+ \[char\]0x00B7 \+ ' solarityai\.com'") ''
+# No pink, magenta or rose anywhere (the owner's rule): every colour in the widget and its Pantheon view has a hue
+# outside 285-355 degrees, or is nearly grey (saturation 0.2 or less). #FF8FA3, #BE123C and #F43F5E count as pink.
+Add-Type -AssemblyName System.Drawing
+$pinkOf = { param($h) $c = [Drawing.ColorTranslator]::FromHtml('#' + $h.Substring($h.Length - 6)); $c.GetSaturation() -gt 0.2 -and $c.GetHue() -ge 285 -and $c.GetHue() -lt 355 }
+$pinkSrc = $src1 + (Get-Content (Join-Path $Dir 'pantheon-view.ps1') -Raw)
+$pinkHits = @([regex]::Matches($pinkSrc, "#(?:[0-9A-Fa-f]{2})?[0-9A-Fa-f]{6}(?![0-9A-Fa-f])") | ForEach-Object { $_.Value } | Sort-Object -Unique | Where-Object { & $pinkOf $_ })
+Check 'no pink, magenta or rose colour in the widget or its Pantheon view (the samples #FF8FA3 and #BE123C are caught)' ($pinkHits.Count -eq 0 -and (& $pinkOf '#FF8FA3') -and (& $pinkOf '#BE123C')) ($pinkHits -join ', ')
+
+if (Test-FilterMatchesAny @(
+    '--render --scales 100,125: 46 PNGs (pill x3 scales and card x2 scales per fixture, plus the menu x2 scales, both themes) and render.txt',
+    '--render: the menu renders in both themes (menu-dark-125.png, menu-light-100.png)',
+    '--render: pill strip (the 34 DIP pill and 6.5 DIP above and below) 47-48 px tall at 100% and 94-95 at 200%, card 1536 x 872 DIP at 100% (the whole 1536x872 work area; the PNG adds 28 shadow + 12 wallpaper) and 1970 px at 125%',
+    '--render: card-sizes.txt lists 8 cards; the 6 with readings are exactly 1536 x 872 DIP (short and long content alike); none clipped',
+    '--render --monitor 2560x1440 --scales 100,150: 2560 x 1352 DIP (the work area) on the 6 cards with readings, 2 columns, 3900 px at 150%, none clipped',
+    '--render: pace breakdown rows 1 blank line apart (>= 1.8 x line height top to top) at 1536x960 and 2560x1440',
+    'TC-280 --render: the laptop card (1536x960) still shows the pace breakdown for the details fixture in both themes',
+    '--render: no text on the card cut with an ellipsis at 1536x960 or 2560x1440',
+    '--render: nothing written to the widget folder in LOCALAPPDATA')) {
+$rdOut = Join-Path $Root 'render'; $rdLad = Join-Path $Root 'render-lad'; [void](New-Item -ItemType Directory -Path $rdLad -Force)
 try { $env:LOCALAPPDATA = $rdLad; $rdText = Invoke-Child powershell.exe @('-NoProfile', '-STA', '-ExecutionPolicy', 'Bypass', '-File', $Widget, '--render', $rdOut, '--scales', '100,125'); $rdExit = $LASTEXITCODE } finally { $env:LOCALAPPDATA = $saveLad }
 $rdPngs = @(Get-ChildItem -Path $rdOut -Filter *.png -ErrorAction SilentlyContinue)
 $rdTxt = $(if (Test-Path (Join-Path $rdOut 'render.txt')) { (Get-Content (Join-Path $rdOut 'render.txt') -Raw).Trim() } else { '' })
 Check '--render --scales 100,125: 46 PNGs (pill x3 scales and card x2 scales per fixture, plus the menu x2 scales, both themes) and render.txt' ($rdExit -eq 0 -and $rdPngs.Count -eq 46 -and $rdTxt -eq '46 images') "exit=$rdExit pngs=$($rdPngs.Count) txt=$rdTxt $($rdText -join ' ')"
 Check '--render: the menu renders in both themes (menu-dark-125.png, menu-light-100.png)' ((Test-Path (Join-Path $rdOut 'menu-dark-125.png')) -and (Test-Path (Join-Path $rdOut 'menu-light-100.png'))) ''
-$brXaml = [regex]::Match($src1, '(?s)<MenuItem x:Name="MenuAbout".*?<MenuItem x:Name="MenuExit"').Value
-Check 'brand: the menu has "by Solarity AI" right before Exit, opening https://solarityai.com' ($brXaml -match 'x:Name="MenuBrand"' -and $src1 -match "(?m)^\`$script:BrandUrl\s*=\s*'https://solarityai\.com'" -and $src1 -match "\`$m\.MenuBrand\.add_Click\(\{ try \{ Start-Process \`$script:BrandUrl" -and $src1 -match "'by Solarity AI ' \+ \[char\]0x00B7 \+ ' solarityai\.com'") ''
-Add-Type -AssemblyName System.Drawing
 $rdDims = @{}
 foreach ($n in 'pill-dark-sample-100.png', 'pill-light-sample-200.png', 'card-dark-details-125.png', 'card-light-sample-100.png') {
     $pth = Join-Path $rdOut $n
@@ -759,15 +781,14 @@ $rdShown = @(foreach ($th in 'dark', 'light') { @($rdSizes | Where-Object { $_ -
 Check 'TC-280 --render: the laptop card (1536x960) still shows the pace breakdown for the details fixture in both themes' (@($rdShown | Where-Object { $_ -ne 1 }).Count -eq 0) ($rdSizes -join '; ')
 $rdTrim = @($rdAll | Where-Object { $_ -match 'TRIMMED' })
 Check '--render: no text on the card cut with an ellipsis at 1536x960 or 2560x1440' ($rdTrim.Count -eq 0) ($rdTrim -join '; ')
-# No pink, magenta or rose anywhere (the owner's rule): every colour in the widget and its Pantheon view has a hue
-# outside 285-355 degrees, or is nearly grey (saturation 0.2 or less). #FF8FA3, #BE123C and #F43F5E count as pink.
-$pinkOf = { param($h) $c = [Drawing.ColorTranslator]::FromHtml('#' + $h.Substring($h.Length - 6)); $c.GetSaturation() -gt 0.2 -and $c.GetHue() -ge 285 -and $c.GetHue() -lt 355 }
-$pinkSrc = $src1 + (Get-Content (Join-Path $Dir 'pantheon-view.ps1') -Raw)
-$pinkHits = @([regex]::Matches($pinkSrc, "#(?:[0-9A-Fa-f]{2})?[0-9A-Fa-f]{6}(?![0-9A-Fa-f])") | ForEach-Object { $_.Value } | Sort-Object -Unique | Where-Object { & $pinkOf $_ })
-Check 'no pink, magenta or rose colour in the widget or its Pantheon view (the samples #FF8FA3 and #BE123C are caught)' ($pinkHits.Count -eq 0 -and (& $pinkOf '#FF8FA3') -and (& $pinkOf '#BE123C')) ($pinkHits -join ', ')
 Check '--render: nothing written to the widget folder in LOCALAPPDATA' (@(Get-ChildItem -Path $rdLad -Force).Count -eq 0) ''
+}
 
 # ---- --probe: 1 collector run with its diagnostics, as JSON
+if (Test-FilterMatchesAny @(
+    '--probe: reading, exit code, time, diag: and warn: lines in the JSON, exit 0',
+    '--probe: a broken settings.json is reported, never renamed',
+    '--probe: a failed collector exits 5 and the report goes to stdout without a file')) {
 $pbDir = Join-Path $Root 'probe'; [void](New-Item -ItemType Directory -Path $pbDir -Force)
 Copy-Item -LiteralPath $Widget -Destination (Join-Path $pbDir 'pantheon-widget.ps1')
 foreach ($helper in 'pantheon-view.ps1', 'pantheon-alerts.ps1') { Copy-Item -LiteralPath (Join-Path $Dir $helper) -Destination $pbDir }
@@ -794,11 +815,13 @@ $pb = $null; try { $pb = Get-Content $pbOut -Raw | ConvertFrom-Json } catch { }
 Check '--probe: reading, exit code, time, diag: and warn: lines in the JSON, exit 0' ($pbExit -eq 0 -and $null -ne $pb -and $pb.product -eq 'pantheon' -and $pb.collector_exit -eq 0 -and $null -ne $pb.collector_seconds -and $pb.weekly.used -eq 42 -and $pb.weekly.resets_in_seconds -gt 0 -and $pb.diagnostics.http_calls -eq '1' -and @($pb.warnings).Count -eq 1 -and $pb.status -eq 'ok') "exit=$pbExit json=$(if ($pb) { ($pb | ConvertTo-Json -Compress -Depth 4).Substring(0, 200) })"
 Check '--probe: a broken settings.json is reported, never renamed' ($null -ne $pb -and $pb.settings_error -match 'could not be read' -and -not (Test-Path (Join-Path $pbLad 'PantheonWidget\settings.json.corrupt'))) "$($pb.settings_error)"
 Check '--probe: a failed collector exits 5 and the report goes to stdout without a file' ($pbExit2 -eq 5 -and $pbStdout -match '"collector_exit":\s*3') "exit=$pbExit2"
+}
 
 # ---- start-up smoke: the real widget starts as install.ps1 starts it, logs "started v" and stays running.
 # v1.9.0 + #184 died at once (Get-CardLayout called with 2 of its 4 sizes threw before the first log line); the
 # function tests and --render never run Start-Widget. Own app name (mutex, folder) so an installed widget can't
 # collide, a Pantheon-schema fake collector, and a fake LOCALAPPDATA.
+if (Test-FilterMatchesAny @('start-up: the widget logs "started v" within 45 s and stays running 5 s later with no runtime errors')) {
 $suDir = Join-Path $Root 'startup'; [void](New-Item -ItemType Directory -Path $suDir -Force)
 # Concurrent test runs share the Windows session, so each needs a distinct widget mutex.
 $suName = 'PantheonWidgetSmokeTest' + [Guid]::NewGuid().ToString('N')
@@ -854,8 +877,10 @@ try {
 Check 'start-up: the widget logs "started v" within 45 s and stays running 5 s later with no runtime errors' (
     $suStarted -and $suAlive -and $suFullLog -notmatch '(fatal|render error|refresh error|alerts error|unhandled):') (
     "started=$suStarted alive=$suAlive exit=$(if ($suProc -and $suProc.HasExited) { $suProc.ExitCode }) log: $suLines")
+}
 
 $results | Format-Table -AutoSize -Wrap | Out-String -Width 220
+if ($filterPattern) { $results | Where-Object Result -eq 'PASS' | ForEach-Object { 'PASS {0}' -f $_.Check } }
 # Each failure's detail on its own line, so a CI log says what failed, not only which check.
 $results | Where-Object Result -eq 'FAIL' | ForEach-Object { 'FAIL detail: {0} :: {1}' -f $_.Check, $_.Detail }
 $failCount = @($results | Where-Object Result -eq 'FAIL').Count

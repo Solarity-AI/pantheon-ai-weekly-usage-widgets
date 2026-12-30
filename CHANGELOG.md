@@ -4,6 +4,8 @@ Each release is listed here, newest first. The version is `$script:Version` in `
 
 ## Unreleased
 
+**Added (Windows):** when GitHub CLI (`gh`) sign-in expires or is revoked, Pantheon now surfaces a clear `run "gh auth login"` notice (keeping cached seats working with an amber overview header banner when available, or showing an explicit re-auth message when uncached).
+
 **Added (Windows):** `pantheon-usage.ps1` now writes a `collector-heartbeat` timestamp on every completed poll and `watchdog.ps1` monitors both UI and collector heartbeats, automatically replacing a stuck collector on the second consecutive stale check.
 
 **Changed (Windows):** Pantheon now validates `accounts.json`, `machines.json`, and local `seats.json` fields on read and names the exact missing, renamed, or mistyped field instead of reporting a generic registry error.

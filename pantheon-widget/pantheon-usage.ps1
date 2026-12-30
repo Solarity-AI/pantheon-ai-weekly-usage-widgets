@@ -329,6 +329,11 @@ function Write-PantheonCache($Path, $Value) {
     } finally { if ([IO.File]::Exists($temp)) { [IO.File]::Delete($temp) } }
 }
 
+function Test-PantheonGitHubAuthExpired([string]$Stderr) {
+    if ([string]::IsNullOrWhiteSpace($Stderr)) { return $false }
+    return ($Stderr -match '(?i)(HTTP\s*401|Bad credentials|not logged into any GitHub hosts|gh auth login|token[^\r\n]*(?:expired|revoked|invalid)|requires authentication|authentication failed)')
+}
+
 function Read-PantheonRegistryFile($GitHubCli, [ValidateSet('accounts.json','machines.json')]$File) {
     $info = New-Object Diagnostics.ProcessStartInfo $GitHubCli
     $info.Arguments = "api --hostname github.com -H ""Accept: application/vnd.github.raw+json"" repos/Solarity-AI/company-dashboard/contents/$File"
@@ -337,15 +342,22 @@ function Read-PantheonRegistryFile($GitHubCli, [ValidateSet('accounts.json','mac
     $info.RedirectStandardOutput = $true
     $info.RedirectStandardError = $true
     $info.StandardOutputEncoding = New-Object Text.UTF8Encoding($false, $true)
+    $info.StandardErrorEncoding = New-Object Text.UTF8Encoding($false, $true)
     $process = [Diagnostics.Process]::Start($info)
     try {
         $stdout = $process.StandardOutput.ReadToEndAsync()
-        $null = $process.StandardError.ReadToEndAsync()
+        $stderr = $process.StandardError.ReadToEndAsync()
         if (-not $process.WaitForExit(8000)) {
             $process.Kill()
             throw 'Company Dashboard registry request timed out.'
         }
-        if ($process.ExitCode -ne 0) { throw 'Could not read Company Dashboard registry.' }
+        if ($process.ExitCode -ne 0) {
+            $errText = $stderr.GetAwaiter().GetResult()
+            if (Test-PantheonGitHubAuthExpired $errText) {
+                throw 'GitHub CLI sign-in expired. Run "gh auth login" to refresh the seat list.'
+            }
+            throw 'Could not read Company Dashboard registry.'
+        }
         return ConvertFrom-Json ($stdout.GetAwaiter().GetResult())
     } finally { $process.Dispose() }
 }
@@ -393,6 +405,8 @@ function Get-PantheonExplicitSeatsFile($Folder) {
 }
 
 function Get-PantheonRegistry($Folder, [bool]$Refresh) {
+    $script:PantheonRegistryStatus = 'ok'
+    $script:PantheonRegistryMessage = ''
     $cacheFile = Join-Path $Folder 'seat-registry.json'
     $cached = Read-PantheonCache $cacheFile
     $explicitFile = Get-PantheonExplicitSeatsFile $Folder
@@ -445,7 +459,20 @@ function Get-PantheonRegistry($Folder, [bool]$Refresh) {
         Write-PantheonCache $cacheFile @{ seats=$seats }
         return $seats
     } catch {
-        if ($null -ne $cached.seats) { return $cached.seats }
+        $authExpired = ($_.Exception.Message -like 'GitHub CLI sign-in expired*')
+        if ($null -ne $cached.seats) {
+            if ($authExpired) {
+                $script:PantheonRegistryStatus = 'auth_expired'
+                $script:PantheonRegistryMessage = 'GitHub CLI sign-in expired. Showing saved seat list; run "gh auth login" to refresh.'
+                Write-PantheonWarn 'registry-auth' $_
+            }
+            return $cached.seats
+        }
+        if ($authExpired) {
+            $script:PantheonRegistryStatus = 'auth_expired'
+            $script:PantheonRegistryMessage = $_.Exception.Message
+            throw $_.Exception.Message
+        }
         if ($_.Exception.Message -like 'Invalid seat registry:*') { throw $_.Exception.Message }
         throw 'Create seats.json in %LOCALAPPDATA%\PantheonWidget (or set seats_file in settings.json), sign in to GitHub CLI with access to Company Dashboard, or set PANTHEON_REGISTRY_DIR.'
     }
@@ -994,7 +1021,7 @@ function Get-PantheonSnapshot([bool]$Refresh) {
     $folder = Join-Path $env:LOCALAPPDATA 'PantheonWidget'
     [void][IO.Directory]::CreateDirectory($folder)
     try {
-        $state = [ordered]@{ schema_version=1; status='ok'; message=''; seats=@() }
+        $state = [ordered]@{ schema_version=1; status='ok'; message=''; registryStatus='ok'; registryMessage=''; seats=@() }
         $token = Get-PantheonToken
         if ($null -eq $token) {
             $state.status = 'no_token'
@@ -1005,10 +1032,19 @@ function Get-PantheonSnapshot([bool]$Refresh) {
         catch {
             Write-PantheonWarn 'registry' $_
             $state.status = 'error'
-            $state.message = if ($_.Exception.Message -like '*Invalid seat registry:*') { $_.Exception.Message }
-                else { 'Seat list unavailable. Add seats.json in %LOCALAPPDATA%\PantheonWidget (or set seats_file in settings.json), sign in to GitHub CLI, or set PANTHEON_REGISTRY_DIR.' }
+            if ($_.Exception.Message -like 'GitHub CLI sign-in expired*') {
+                $state.registryStatus = 'auth_expired'
+                $state.registryMessage = $_.Exception.Message
+                $state.message = $_.Exception.Message
+            } elseif ($_.Exception.Message -like '*Invalid seat registry:*') {
+                $state.message = $_.Exception.Message
+            } else {
+                $state.message = 'Seat list unavailable. Add seats.json in %LOCALAPPDATA%\PantheonWidget (or set seats_file in settings.json), sign in to GitHub CLI, or set PANTHEON_REGISTRY_DIR.'
+            }
             return $state
         }
+        $state.registryStatus = if ($script:PantheonRegistryStatus) { $script:PantheonRegistryStatus } else { 'ok' }
+        $state.registryMessage = if ($script:PantheonRegistryMessage) { $script:PantheonRegistryMessage } else { '' }
         $endpoints = Get-PantheonEndpoints $folder
         $file = Join-Path $folder 'seat-readings.json'
         $previous = Read-PantheonCache $file

@@ -950,6 +950,34 @@ $hbText = if ([IO.File]::Exists($hbFile)) { [IO.File]::ReadAllText($hbFile).Trim
 $hbParsed = [DateTimeOffset]::MinValue
 Check 'Write-PantheonCollectorHeartbeat writes a valid UTC ISO-8601 timestamp file' (
     [IO.File]::Exists($hbFile) -and [DateTimeOffset]::TryParse($hbText, [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::RoundtripKind, [ref]$hbParsed)) $hbText
+# Expired GitHub CLI sign-in surfaces a clear auth_expired state with or without cached seats (#663).
+Check 'Test-PantheonGitHubAuthExpired recognizes expired/401 gh auth stderr and ignores non-auth failures' (
+    (Test-PantheonGitHubAuthExpired 'gh: Bad credentials (HTTP 401)') -and
+    (Test-PantheonGitHubAuthExpired 'To get started with GitHub CLI, please run: gh auth login') -and
+    (Test-PantheonGitHubAuthExpired 'Your token has expired.') -and
+    -not (Test-PantheonGitHubAuthExpired 'HTTP 502 Bad Gateway') -and
+    -not (Test-PantheonGitHubAuthExpired '')) ''
+& {
+    $ghDir = Join-Path $Root 'gh-expired'
+    [void][IO.Directory]::CreateDirectory($ghDir)
+    $saveReg = $env:PANTHEON_REGISTRY_DIR; $saveFile = $env:PANTHEON_SEATS_FILE
+    try {
+        $env:PANTHEON_REGISTRY_DIR = ''; $env:PANTHEON_SEATS_FILE = ''
+        function Get-Command { return [pscustomobject]@{ Source = 'gh.exe' } }
+        function Read-PantheonRegistryFile { throw 'GitHub CLI sign-in expired. Run "gh auth login" to refresh the seat list.' }
+        $noCacheErr = ''
+        try { $null = Get-PantheonRegistry $ghDir $true } catch { $noCacheErr = $_.Exception.Message }
+        Check 'Get-PantheonRegistry surfaces a clear gh auth login error when uncached and GitHub CLI token expired' (
+            $noCacheErr -match 'gh auth login' -and $script:PantheonRegistryStatus -eq 'auth_expired') "$noCacheErr ($($script:PantheonRegistryStatus))"
+        Write-PantheonCache (Join-Path $ghDir 'seat-registry.json') @{ seats = @($seats[0]) }
+        $cachedFallback = @(Get-PantheonRegistry $ghDir $true)
+        Check 'Get-PantheonRegistry keeps cached seats when gh token expires while flagging auth_expired for the UI' (
+            $cachedFallback.Count -eq 1 -and $script:PantheonRegistryStatus -eq 'auth_expired' -and
+            $script:PantheonRegistryMessage -match 'saved seat list.*gh auth login') "$($script:PantheonRegistryStatus): $($script:PantheonRegistryMessage)"
+    } finally {
+        $env:PANTHEON_REGISTRY_DIR = $saveReg; $env:PANTHEON_SEATS_FILE = $saveFile
+    }
+}
 $failed = @($checks | Where-Object { -not $_.OK })
 if ($filterPattern) { foreach ($check in @($checks | Where-Object { $_.OK })) { Write-Host "PASS $($check.Name)" } }
 foreach ($check in $failed) { Write-Host "FAIL $($check.Name): $($check.Detail)" }

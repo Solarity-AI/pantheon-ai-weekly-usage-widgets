@@ -1408,6 +1408,11 @@ function Update-PantheonView {
         }
         [void]$header.Children.Add($note)
     }
+    if ($Data.registryMessage -and $Data.registryStatus -ne 'ok' -and $Data.message -ne $Data.registryMessage) {
+        $regNote = New-TextBlock ([string]$Data.registryMessage) 15 $frame.amber
+        $regNote.Margin = '0,6,0,0'
+        [void]$header.Children.Add($regNote)
+    }
     if ($narrow -and $header.Children.Count -eq 0) { $header.Margin = '0,6,0,0' }
     if ($rows.Count -eq 0) { return }
     $ui.PantheonScroll.Visibility = 'Visible'

@@ -909,6 +909,38 @@ Check 'a Kronos seat with only an unreadable push stays listed with the reader''
     try { $null = Get-PantheonReadings $tok 'https://olympus.example.test/api/mcp' 0 } catch { $t3Threw = $true }
     Check 'Get-PantheonReadings does not retry non-timeout errors like HTTP 401' ($rtState.calls -eq 1 -and $t3Threw) "calls=$($rtState.calls) threw=$t3Threw"
 }
+# Seat registry schema checks name the exact bad or renamed field (#682).
+$schemaCases = @(
+    @{ name = 'missing accounts'; reg = (ConvertFrom-Json '{"seats":[]}'); mach = $machines; want = 'accounts\.json.*"accounts"' },
+    @{ name = 'renamed machines'; reg = $registry; mach = (ConvertFrom-Json '{"hosts":[]}'); want = 'machines\.json.*"machines"' },
+    @{ name = 'bad machine id'; reg = $registry; mach = (ConvertFrom-Json '{"machines":[{"name":"Box"}]}'); want = 'machines\[0\]\.id' },
+    @{ name = 'missing label'; reg = (ConvertFrom-Json '{"accounts":[{"id":"alpha","provider":"anthropic"}]}'); mach = $machines; want = 'accounts\[0\]\.label' },
+    @{ name = 'bad provider'; reg = (ConvertFrom-Json '{"accounts":[{"id":"alpha","label":"Alpha","provider":"unknown"}]}'); mach = $machines; want = 'accounts\[0\]\.provider' },
+    @{ name = 'non-array account machines'; reg = (ConvertFrom-Json '{"accounts":[{"id":"alpha","label":"Alpha","provider":"anthropic","machines":"station"}]}'); mach = $machines; want = 'accounts\[0\]\.machines' },
+    @{ name = 'non-object olympusCollectors'; reg = (ConvertFrom-Json '{"accounts":[{"id":"alpha","label":"Alpha","provider":"anthropic","olympusCollectors":"station-a"}]}'); mach = $machines; want = 'accounts\[0\]\.olympusCollectors' }
+)
+$schemaMisses = @()
+foreach ($sc in $schemaCases) {
+    $msg = ''
+    try { $null = ConvertFrom-PantheonRegistry $sc.reg $sc.mach } catch { $msg = $_.Exception.Message }
+    if ($msg -notmatch $sc.want) { $schemaMisses += "$($sc.name): '$msg'" }
+}
+Check 'ConvertFrom-PantheonRegistry names the exact bad or renamed field on schema errors' ($schemaMisses.Count -eq 0) ($schemaMisses -join '; ')
+$badSeatsDir = Join-Path $Root 'schema-bad-seats'
+[void][IO.Directory]::CreateDirectory($badSeatsDir)
+[IO.File]::WriteAllText((Join-Path $badSeatsDir 'seats.json'), '{"seats":[{"id":"alpha","tool":"claude"}]}', (New-Object Text.UTF8Encoding($false)))
+$badSeatsMsg = ''
+$savedRegEnv = $env:PANTHEON_REGISTRY_DIR
+$savedFileEnv = $env:PANTHEON_SEATS_FILE
+try {
+    $env:PANTHEON_REGISTRY_DIR = ''
+    $env:PANTHEON_SEATS_FILE = ''
+    try { $null = Get-PantheonRegistry $badSeatsDir $true } catch { $badSeatsMsg = $_.Exception.Message }
+} finally {
+    $env:PANTHEON_REGISTRY_DIR = $savedRegEnv
+    $env:PANTHEON_SEATS_FILE = $savedFileEnv
+}
+Check 'Get-PantheonRegistry surfaces the bad field name from seats.json instead of a generic unavailable error' ($badSeatsMsg -match 'seats\[0\]\.name') $badSeatsMsg
 $failed = @($checks | Where-Object { -not $_.OK })
 if ($filterPattern) { foreach ($check in @($checks | Where-Object { $_.OK })) { Write-Host "PASS $($check.Name)" } }
 foreach ($check in $failed) { Write-Host "FAIL $($check.Name): $($check.Detail)" }

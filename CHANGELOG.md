@@ -4,6 +4,8 @@ Each release is listed here, newest first. The version is `$script:Version` in `
 
 ## Unreleased
 
+**Added (Windows):** `pantheon-usage.ps1` now writes a `collector-heartbeat` timestamp on every completed poll and `watchdog.ps1` monitors both UI and collector heartbeats, automatically replacing a stuck collector on the second consecutive stale check.
+
 **Changed (Windows):** Pantheon now validates `accounts.json`, `machines.json`, and local `seats.json` fields on read and names the exact missing, renamed, or mistyped field instead of reporting a generic registry error.
 
 **Changed (Windows):** Olympus quota requests now retry once after 500 ms on a timeout before falling back to saved readings, avoiding transient stale badges while still failing immediately on non-timeout errors like HTTP 401.

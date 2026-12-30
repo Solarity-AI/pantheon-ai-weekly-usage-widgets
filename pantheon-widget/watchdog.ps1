@@ -23,8 +23,21 @@ $script:WidgetFile   = 'pantheon-widget.ps1'
 $script:ProductName  = 'Pantheon'
 $script:StaleSeconds = 180   # heartbeat older than this counts as stale (the UI writes it every 20 s)
 
+function Get-WatchdogCollectorStaleSeconds {
+    param([string]$AppDir)
+    $poll = 120
+    try {
+        $sp = Join-Path $AppDir 'settings.json'
+        if (Test-Path -LiteralPath $sp -PathType Leaf) {
+            $cfg = ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($sp))
+            if ($null -ne $cfg -and $cfg.PSObject.Properties['poll'] -and $cfg.poll -in 60, 120, 300, 600) { $poll = [int]$cfg.poll }
+        }
+    } catch { }
+    return [double][Math]::Max(360, $poll * 3)
+}
+
 function Get-WatchdogAction {
-    # Pure decision: 'none', 'start' or 'replace', plus whether this check saw a stale heartbeat.
+    # Pure decision: 'none', 'start' or 'replace', plus whether this check saw a stale UI or collector heartbeat.
     param(
         [bool]$Installed,          # widget script present
         [bool]$StartupOn,          # Startup shortcut present (Start with Windows)
@@ -33,11 +46,15 @@ function Get-WatchdogAction {
         [double]$HeartbeatAge,     # seconds since the UI last wrote its heartbeat (-1 = no heartbeat file)
         [bool]$Responding,         # Windows says the widget's window answers messages
         [bool]$WasStale,           # the previous check also saw a stale heartbeat
-        [double]$StaleSeconds = 180
+        [double]$StaleSeconds = 180,
+        [double]$CollectorHeartbeatAge = -1,   # seconds since the collector last finished (-1 = not written yet)
+        [double]$CollectorStaleSeconds = 360
     )
     if (-not $Installed -or -not $StartupOn -or $ExitedByUser) { return @{ action = 'none'; stale = $false } }
     if (-not $Running) { return @{ action = 'start'; stale = $false } }
-    $stale = ($HeartbeatAge -ge $StaleSeconds)
+    $uiStale = ($HeartbeatAge -ge $StaleSeconds)
+    $collectorStale = ($CollectorHeartbeatAge -ge 0 -and $CollectorHeartbeatAge -ge $CollectorStaleSeconds)
+    $stale = ($uiStale -or $collectorStale)
     if ($stale -and (-not $Responding -or $WasStale)) { return @{ action = 'replace'; stale = $true } }
     return @{ action = 'none'; stale = $stale }
 }
@@ -57,6 +74,7 @@ function Invoke-Watchdog {
     $shortcut  = Join-Path ([Environment]::GetFolderPath('Startup')) ('{0} Usage Widget.lnk' -f $script:ProductName)
     $marker    = Join-Path $script:AppDir 'exited-by-user'
     $heartbeat = Join-Path $script:AppDir 'heartbeat'
+    $collectorHeartbeat = Join-Path $script:AppDir 'collector-heartbeat'
     $statePath = Join-Path $script:AppDir 'watchdog-state'
     $pattern   = '(?i)[\\/"\s]' + [regex]::Escape($script:WidgetFile)
 
@@ -74,12 +92,16 @@ function Invoke-Watchdog {
     }
     $age = -1.0
     if (Test-Path -LiteralPath $heartbeat) { $age = ([DateTime]::UtcNow - (Get-Item -LiteralPath $heartbeat).LastWriteTimeUtc).TotalSeconds }
+    $collectorAge = -1.0
+    if (Test-Path -LiteralPath $collectorHeartbeat) { $collectorAge = ([DateTime]::UtcNow - (Get-Item -LiteralPath $collectorHeartbeat).LastWriteTimeUtc).TotalSeconds }
+    $collectorStale = Get-WatchdogCollectorStaleSeconds $script:AppDir
     $responding = $true
     foreach ($p in $procs) { try { if (-not (Get-Process -Id $p.ProcessId -ErrorAction Stop).Responding) { $responding = $false } } catch { } }
     $wasStale = Test-Path -LiteralPath $statePath
 
     $d = Get-WatchdogAction -Installed $installed -StartupOn (Test-Path -LiteralPath $shortcut) -ExitedByUser (Test-Path -LiteralPath $marker) `
-        -Running ($procs.Count -gt 0) -HeartbeatAge $(if ($age -lt 0) { [double]::MaxValue } else { $age }) -Responding $responding -WasStale $wasStale -StaleSeconds $script:StaleSeconds
+        -Running ($procs.Count -gt 0) -HeartbeatAge $(if ($age -lt 0) { [double]::MaxValue } else { $age }) -Responding $responding -WasStale $wasStale -StaleSeconds $script:StaleSeconds `
+        -CollectorHeartbeatAge $collectorAge -CollectorStaleSeconds $collectorStale
     if ($d.stale) { try { [IO.File]::WriteAllText($statePath, 'stale') } catch { } }
     elseif ($wasStale) { Remove-Item -LiteralPath $statePath -Force -ErrorAction SilentlyContinue }
     if ($d.action -eq 'none') { return }
@@ -90,8 +112,9 @@ function Invoke-Watchdog {
             try { & cmd.exe /d /c ('"{0}" /T /F /PID {1} >nul 2>nul' -f [IO.Path]::Combine($env:SystemRoot, 'System32', 'taskkill.exe'), $p.ProcessId) } catch { }
             try { Stop-Process -Id $p.ProcessId -Force -ErrorAction Stop } catch { }
         }
-        Write-WatchdogLog ('replaced a hung widget (pid {0}; heartbeat {1:N0} s old, responding={2})' -f (($procs | ForEach-Object { $_.ProcessId }) -join ','), $age, $responding)
+        Write-WatchdogLog ('replaced a hung widget (pid {0}; ui heartbeat {1:N0} s old, collector heartbeat {2:N0} s old, responding={3})' -f (($procs | ForEach-Object { $_.ProcessId }) -join ','), $age, $collectorAge, $responding)
         Remove-Item -LiteralPath $statePath -Force -ErrorAction SilentlyContinue
+        Remove-Item -LiteralPath $collectorHeartbeat -Force -ErrorAction SilentlyContinue
         Start-Sleep -Milliseconds 800
     } else {
         Write-WatchdogLog 'widget was not running; started it'

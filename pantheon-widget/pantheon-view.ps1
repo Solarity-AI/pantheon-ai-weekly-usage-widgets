@@ -865,7 +865,7 @@ function Add-PantheonRow {
             }
             [Windows.Controls.Grid]::SetColumnSpan($subscriptionLine, $body.ColumnDefinitions.Count)
             [Windows.Controls.Grid]::SetRow($subscriptionLine, 1)
-            $subscriptionLine.Margin = '22,2,0,6'
+            $subscriptionLine.Margin = '22,0,0,2'
             [void]$body.Children.Add($subscriptionLine)
             $RowHeight = [Math]::Max(74, $RowHeight)
         }
@@ -1419,7 +1419,7 @@ function Update-PantheonView {
     $ui.PantheonScroll.Content = $list
     if (-not $narrow) {
         $columns = New-PantheonGrid
-        $columns.Margin = '4,0,8,8'
+        $columns.Margin = '4,0,8,6'
         $names = @($script:PantheonColumnNames)
         if (@($rows | Where-Object { $_.sessionSeconds -and $_.sessionSeconds -ne 18000 }).Count) {
             $names[[array]::IndexOf($names, '5-HOUR')] = 'SESSION'

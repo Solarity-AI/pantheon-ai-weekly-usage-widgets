@@ -98,15 +98,17 @@ $script:AlertsPath    = Join-Path $script:AppDir 'alerts.json'
 $script:LogPath       = Join-Path $script:AppDir 'widget.log'
 $script:HeartbeatPath = Join-Path $script:AppDir 'heartbeat'        # rewritten by the UI thread; watchdog.ps1 replaces a hung widget
 $script:CollectorHeartbeatPath = Join-Path $script:AppDir 'collector-heartbeat'  # rewritten by pantheon-usage.ps1 on each finished poll
+$script:PillStatePath = Join-Path $script:AppDir 'pill-state'       # the main pill's window and whether it shows; watchdog.ps1 reads it
 $script:ExitMarkerPath = Join-Path $script:AppDir 'exited-by-user'  # left by Exit: the watchdog keeps the widget closed
 $script:CollectorPath = Join-Path $PSScriptRoot $script:CollectorName
 $script:UninstallPath = Join-Path $PSScriptRoot 'uninstall.ps1'
 $script:ShortcutPath  = Join-Path ([Environment]::GetFolderPath('Startup')) ('{0} Usage Widget.lnk' -f $script:ProductName)
-$script:Version       = '1.29.0'          # release version (tools\package.ps1 and the release workflow check it)
+$script:Version       = '1.29.1'          # release version (tools\package.ps1 and the release workflow check it)
 $script:HomeUrl       = 'https://solarity-ai.github.io/pantheon-ai-weekly-usage-widgets/'
 $script:BrandText     = 'by Solarity AI ' + [char]0x00B7 + ' solarityai.com'   # the maker line in the menu (never on the pill)
 $script:BrandUrl      = 'https://solarityai.com'
 $script:CollectorTimeoutSeconds = 120   # the collector may run the official CLI
+$script:TreeStop = $null; $script:TreeStopAt = [DateTime]::MinValue; $script:TreeStopLimitSeconds = 20   # a collector being stopped on another thread
 $script:AnchorGapPx   = 8               # physical pixels between neighbouring pills / the notification area
 $script:HistoryDays   = 15
 $script:PillWidth     = 88              # minimum pill width (DIP); the pill grows to fit its text
@@ -123,7 +125,7 @@ $script:SettingsError = ''                     # why a hand edit of settings.jso
 if ($script:TestMode -eq 'render') {
     # Renders never touch the real settings, history, log or heartbeat: they all go to a scratch folder.
     $script:AppDir = Join-Path ([IO.Path]::GetTempPath()) ('usage-widget-render-' + [Guid]::NewGuid().ToString('N'))
-    foreach ($pair in @(@('SettingsPath', 'settings.json'), @('HistoryPath', 'history.json'), @('AlertsPath', 'alerts.json'), @('LogPath', 'widget.log'), @('HeartbeatPath', 'heartbeat'), @('CollectorHeartbeatPath', 'collector-heartbeat'), @('ExitMarkerPath', 'exited-by-user'))) {
+    foreach ($pair in @(@('SettingsPath', 'settings.json'), @('HistoryPath', 'history.json'), @('AlertsPath', 'alerts.json'), @('LogPath', 'widget.log'), @('HeartbeatPath', 'heartbeat'), @('CollectorHeartbeatPath', 'collector-heartbeat'), @('PillStatePath', 'pill-state'), @('ExitMarkerPath', 'exited-by-user'))) {
         Set-Variable -Scope Script -Name $pair[0] -Value (Join-Path $script:AppDir $pair[1])
     }
 }
@@ -1279,7 +1281,70 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Threading;
+using System.Threading.Tasks;
 namespace UsageWidget {
+    // Ends a collector and everything it started on its own thread, so a slow process list can never hold up the
+    // window (it once froze the pill for minutes while the PC was at full load). The list is a kernel snapshot, not WMI.
+    public static class TreeStop {
+        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)] struct ENTRY {
+            public uint Size, Usage, Pid; public IntPtr Heap; public uint Module, Threads, ParentPid; public int Priority; public uint Flags;
+            [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 260)] public string Exe;
+        }
+        [DllImport("kernel32.dll", SetLastError = true)] static extern IntPtr CreateToolhelp32Snapshot(uint flags, uint pid);
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, EntryPoint = "Process32FirstW")] static extern bool First(IntPtr snapshot, ref ENTRY e);
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, EntryPoint = "Process32NextW")] static extern bool Next(IntPtr snapshot, ref ENTRY e);
+        [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr h);
+
+        public static Func<List<int[]>> Lister = Snapshot;   // { pid, parent pid }; a test puts a stuck list here
+
+        public static List<int[]> Snapshot() {
+            List<int[]> list = new List<int[]>();
+            IntPtr s = CreateToolhelp32Snapshot(2, 0);
+            if (s == new IntPtr(-1)) return list;
+            try {
+                ENTRY e = new ENTRY(); e.Size = (uint)Marshal.SizeOf(typeof(ENTRY));
+                for (bool ok = First(s, ref e); ok; ok = Next(s, ref e)) list.Add(new int[] { (int)e.Pid, (int)e.ParentPid });
+            } finally { CloseHandle(s); }
+            return list;
+        }
+
+        static DateTime Started(Process p) { try { return p.StartTime; } catch { return DateTime.MinValue; } }
+
+        static int Run(int rootId, Process root, bool skipRoot, int ownPid) {
+            List<Process> tree = new List<Process>();
+            try {
+                Process r = root;
+                if (r == null) { try { r = Process.GetProcessById(rootId); } catch { r = null; } }
+                List<int[]> all = Lister();
+                List<int> ids = new List<int>(); List<DateTime> since = new List<DateTime>();
+                ids.Add(rootId); since.Add(r == null ? DateTime.MinValue : Started(r)); tree.Add(r);
+                for (int i = 0; i < ids.Count; i++) foreach (int[] c in all) {
+                    if (c[1] != ids[i] || c[0] == ownPid || ids.Contains(c[0])) continue;
+                    Process p; try { p = Process.GetProcessById(c[0]); } catch { continue; }
+                    // Windows reuses process ids: a child is never older than the process that started it.
+                    DateTime at = Started(p);
+                    if (at == DateTime.MinValue || at < since[i]) { p.Dispose(); continue; }
+                    ids.Add(c[0]); since.Add(at); tree.Add(p);
+                }
+                for (int i = tree.Count - 1; i >= (skipRoot ? 1 : 0); i--) if (tree[i] != null) { try { tree[i].Kill(); } catch { } }
+                return ids.Count;
+            } finally {
+                foreach (Process p in tree) if (p != null) p.Dispose();
+                if (root != null) root.Dispose();   // held until now, so its id could not go to another process
+            }
+        }
+
+        // Takes the process over and releases it when done.
+        public static Task<int> Begin(Process root, bool skipRoot, int ownPid) {
+            int id = root.Id;
+            return Task.Factory.StartNew(delegate { return Run(id, root, skipRoot, ownPid); }, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+        }
+        public static Task<int> Begin(int rootId, bool skipRoot, int ownPid) {
+            return Task.Factory.StartNew(delegate { return Run(rootId, null, skipRoot, ownPid); }, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+        }
+    }
+
     [StructLayout(LayoutKind.Sequential)] public struct RECT { public int Left, Top, Right, Bottom; }
     [StructLayout(LayoutKind.Sequential)] public struct POINT { public int X, Y; }
     [StructLayout(LayoutKind.Sequential)] public struct MONITORINFO { public int cbSize; public RECT rcMonitor; public RECT rcWork; public uint dwFlags; }
@@ -1410,8 +1475,13 @@ namespace UsageWidget {
             RECT m = MonitorRect(r, true);
             if (m.Right <= m.Left) return false;
             if (!(w.Left <= m.Left && w.Top <= m.Top && w.Right >= m.Right && w.Bottom >= m.Bottom)) return false;
-            return !IsShellSurface(c, ProcessName(pid));
+            string process = ProcessName(pid);
+            if (IsShellSurface(c, process)) return false;
+            FullscreenWindow = "process " + process + ", window class " + c;
+            return true;
         }
+        // The window that last counted as full screen, for the log (never its title).
+        public static string FullscreenWindow = "";
 
         // Clicking the taskbar raises it above every topmost window until the pills re-assert themselves.
         // A foreground-change hook puts the pills back on top at once instead of up to 1.5 s later.
@@ -2699,18 +2769,40 @@ function Set-PillWidth {
 
 function Set-PillHidden {
     # Truly hide (SW_HIDE) while a full-screen app is in front, so the pill never sits over games or video.
-    param($P, [bool]$Hidden)
+    # Every hide and show is logged with its reason: a missing pill must be explainable afterwards.
+    param($P, [bool]$Hidden, [string]$Reason = '')
     if ($Hidden -eq $P.Hidden) { return }
     $P.Hidden = $Hidden
     if ($Hidden) {
         if ($script:CardOwner -eq $P) { $script:CardPinned = $false; Hide-Card }
         [void][UsageWidget.Native]::ShowWindow($P.Hwnd, 0)
         $P.HiddenAt = [DateTime]::UtcNow
+        Write-Log "pill hidden: $Reason"
     } else {
         [void][UsageWidget.Native]::ShowWindow($P.Hwnd, 8)      # SW_SHOWNA: show without activating
+        $hiddenFor = $(if ($null -ne $P.HiddenAt) { ([DateTime]::UtcNow - $P.HiddenAt).TotalSeconds } else { 0 })
+        Write-Log ('pill shown: no full-screen window in front any more (hidden for {0:N0} s)' -f $hiddenFor)
         # Back after a while (unlocked PC, closed full-screen app): fetch now instead of showing old numbers.
-        if ($null -ne $P.HiddenAt -and ([DateTime]::UtcNow - $P.HiddenAt).TotalSeconds -ge 60) { Start-Refresh $false }
+        if ($hiddenFor -ge 60) { Start-Refresh $false }
     }
+    Write-PillState
+}
+
+function Repair-PillVisibility {
+    # The pill should be on screen but Windows says its window is not visible: something else hid it. Bring it back.
+    param($P)
+    if ($P.Hidden -or [UsageWidget.Native]::IsWindowVisible($P.Hwnd)) { return }
+    [void][UsageWidget.Native]::ShowWindow($P.Hwnd, 8)
+    Write-Log 'pill shown: its window was hidden although no full-screen window is in front'
+}
+
+function Write-PillState {
+    # What watchdog.ps1 needs to notice a pill that stays hidden while this window is stuck: the main pill's window and
+    # whether Windows shows it. Rewritten with the heartbeat (every 20 s) and at every hide and show.
+    $p = @($script:Pills | Where-Object { $_.Primary -and $null -ne $_.Hwnd })[0]
+    if ($null -eq $p) { return }
+    $state = [ordered]@{ v = 1; hwnd = $p.Hwnd.ToInt64(); visible = [UsageWidget.Native]::IsWindowVisible($p.Hwnd) }
+    try { [IO.File]::WriteAllText($script:PillStatePath, (ConvertTo-Json $state -Compress)) } catch { }
 }
 
 function Update-PillPlacement {
@@ -2721,8 +2813,9 @@ function Update-PillPlacement {
     # moment (a launching app, a shell animation) never makes the pills blink.
     if ([UsageWidget.Native]::FullscreenInFront($pr, [uint32]$PID)) { $P.FullChecks = [int]$P.FullChecks + 1 } else { $P.FullChecks = 0 }
     $full = ($P.FullChecks -ge 2) -or ($P.Hidden -and $P.FullChecks -ge 1)
-    Set-PillHidden $P $full
+    Set-PillHidden $P $full ('a full-screen window is in front (' + [UsageWidget.Native]::FullscreenWindow + ')')
     if ($full) { return }
+    Repair-PillVisibility $P
     Set-PillFit $P
     # Strip version 2: join the host's layout (as this product's id: claude, codex or antigravity), or leave it.
     $P.Managed = (Test-PillManaged $P)
@@ -2898,17 +2991,35 @@ function Sync-Pills {
 # ---------------------------------------------------------------- data refresh (off the UI thread)
 
 function Stop-ProcessTree {
-    # Stops a process and every descendant (the collector may run the official CLI, which runs its own children).
+    # Stops a process and every descendant (the collector may run the official CLI, which runs its own children) and
+    # waits for it, at most $LimitSeconds. Never while the window must stay alive: Start-TreeStop does that one.
     # Works after the root has exited too: orphaned children still name it as their parent.
-    param([int]$RootId, [switch]$SkipRoot)   # -SkipRoot: the root already exited; stop only what it left behind
-    $all = @(Get-CimInstance Win32_Process -Property ProcessId, ParentProcessId -ErrorAction SilentlyContinue)
-    $ids = New-Object System.Collections.ArrayList
-    [void]$ids.Add($RootId)
-    for ($i = 0; $i -lt $ids.Count; $i++) {
-        foreach ($c in $all) { if ($c.ParentProcessId -eq $ids[$i] -and $c.ProcessId -ne $PID -and -not $ids.Contains([int]$c.ProcessId)) { [void]$ids.Add([int]$c.ProcessId) } }
+    param([int]$RootId, [switch]$SkipRoot, [int]$LimitSeconds = 10)   # -SkipRoot: the root already exited; stop only what it left behind
+    $task = [UsageWidget.TreeStop]::Begin($RootId, [bool]$SkipRoot, $PID)
+    if (-not $task.Wait($LimitSeconds * 1000)) { return 0 }
+    return $task.Result
+}
+
+function Start-TreeStop {
+    # The window's own way to stop a collector: hands the process over to another thread and returns at once.
+    param($Process)
+    $script:TreeStop = [UsageWidget.TreeStop]::Begin($Process, $Process.HasExited, $PID)
+    $script:TreeStopAt = [DateTime]::UtcNow
+}
+
+function Test-TreeStopping {
+    # True while a collector is still being stopped, for at most $script:TreeStopLimitSeconds: then it is logged and
+    # the next collector may start.
+    if ($null -eq $script:TreeStop) { return $false }
+    if ($script:TreeStop.IsCompleted) {
+        if ($script:TreeStop.IsFaulted) { Write-Log "collector stop failed: $($script:TreeStop.Exception.InnerException.Message)" }
+        $script:TreeStop = $null
+        return $false
     }
-    for ($i = $ids.Count - 1; $i -ge $(if ($SkipRoot) { 1 } else { 0 }); $i--) { try { Stop-Process -Id $ids[$i] -Force -ErrorAction Stop } catch { } }
-    return $ids.Count
+    if (([DateTime]::UtcNow - $script:TreeStopAt).TotalSeconds -lt $script:TreeStopLimitSeconds) { return $true }
+    Write-Log "collector stop not finished after $($script:TreeStopLimitSeconds) s; going on without it"
+    $script:TreeStop = $null
+    return $false
 }
 
 function Write-Heartbeat {
@@ -2918,6 +3029,7 @@ function Write-Heartbeat {
 function Start-Refresh {
     param([bool]$Force = $false)
     if ($null -ne $script:Proc) { return }           # no overlapping refreshes
+    if (Test-TreeStopping) { return }                # the last collector is still being stopped
     try { [void](Update-SettingsFromFile) } catch { Write-Log "settings reload error: $($_.Exception.Message)" }
     if (-not (Test-Path -LiteralPath $script:CollectorPath -PathType Leaf)) {
         $msg = ('The collector file {0} is missing from {1}. An antivirus may have quarantined it: restore it from quarantine, or run install.ps1 again from the widget''s source folder (it reinstalls only what is missing).' -f $script:CollectorName, $PSScriptRoot)
@@ -2961,8 +3073,7 @@ function Reset-Refresh {
     $p = $script:Proc
     $script:Proc = $null; $script:Refreshing = $false; $script:ManualRefresh = $false
     if ($null -eq $p) { return }
-    try { [void](Stop-ProcessTree $p.Id -SkipRoot:$p.HasExited) } catch { }
-    try { $p.Dispose() } catch { }
+    try { Start-TreeStop $p } catch { Write-Log "collector stop failed: $($_.Exception.Message)" }
 }
 
 function Write-CollectorLog {
@@ -2992,8 +3103,7 @@ function Complete-Refresh {
     # A child left holding the output pipe keeps ProcOut open after the collector exits: time that out too.
     if (Test-CollectorBusy $p $script:ProcOut) {
         if ($elapsed -lt $script:CollectorTimeoutSeconds) { return }
-        try { [void](Stop-ProcessTree $p.Id -SkipRoot:$p.HasExited) } catch { }
-        try { $p.Dispose() } catch { }
+        try { Start-TreeStop $p } catch { Write-Log "collector stop failed: $($_.Exception.Message)" }
         $script:Proc = $null; $script:Refreshing = $false; $script:ManualRefresh = $false
         $script:CollectorFailure = 'The local collector timed out.'
         Write-CollectorLog 'timeout' 'collector timed out and was stopped'
@@ -3992,7 +4102,7 @@ function Stop-Widget {
     foreach ($t in @($script:PollTimer, $script:TickTimer, $script:PlaceTimer, $script:RenderTimer)) { if ($null -ne $t) { $t.Stop() } }
     foreach ($p in @($script:Pills)) { try { [SolarityWidgets.Strip]::Leave($p.Hwnd) } catch { } }   # out of the strip's layout
     try { [SolarityWidgets.Strip]::Close() } catch { }   # give the strip's space back; another widget re-creates it
-    if ($null -ne $script:Proc) { try { [void](Stop-ProcessTree $script:Proc.Id) } catch { } }
+    if ($null -ne $script:Proc) { try { [void](Stop-ProcessTree $script:Proc.Id -LimitSeconds 3) } catch { } }
     try { [IO.File]::WriteAllText($script:ExitMarkerPath, 'Exit chosen in the menu') } catch { }   # the watchdog keeps it closed
     if ($script:HistoryDirty) { Save-History }
     try { $script:CardWindow.Close() } catch { }
@@ -4394,6 +4504,7 @@ function Start-Widget {
         if (($nowT - $script:LastRenderTick).TotalSeconds -ge 90) { Write-Log 'resumed after a pause; refreshing'; Start-Refresh $false }
         $script:LastRenderTick = $nowT
         Write-Heartbeat
+        Write-PillState
         Update-View
     })
     $script:LastRenderTick = [DateTime]::UtcNow

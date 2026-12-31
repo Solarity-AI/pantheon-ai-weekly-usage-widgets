@@ -4,6 +4,8 @@ Each release is listed here, newest first. The version is `$script:Version` in `
 
 ## Unreleased
 
+**Fixed (Windows):** the Pantheon overview fits a 1536 px laptop screen again on Mondays and Wednesdays: the longer line of a stale account no longer brings up a scroll bar (#713).
+
 **Added (Windows):** `pantheon-usage.ps1` now writes a `collector-heartbeat` timestamp on every completed poll and `watchdog.ps1` monitors both UI and collector heartbeats, automatically replacing a stuck collector on the second consecutive stale check.
 
 **Changed (Windows):** Pantheon now validates `accounts.json`, `machines.json`, and local `seats.json` fields on read and names the exact missing, renamed, or mistyped field instead of reporting a generic registry error.

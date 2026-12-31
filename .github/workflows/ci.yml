@@ -2,12 +2,17 @@ name: CI
 
 # Windows widgets: generated files, links, packaging and both test suites. The macOS app has its own
 # workflow (macos.yml) and so does the GNOME extension (linux.yml), so changes only under macos/ or linux/ skip this one.
-# Org rules: pull requests and manual runs only (no push, no schedule). Hosted runner on purpose: this repo is public,
+# A pull request runs only the parts its change can reach (tools/pick-tests.mjs); a manual run and the 1 run each night
+# (night.yml) run everything. Org rules: no run on a push. Hosted runner on purpose: this repo is public,
 # the org's self-hosted runners do not take public-repo jobs, and fork pull requests must not run on owner machines.
 on:
   pull_request:
     paths-ignore: ['macos/**', 'linux/**']
   workflow_dispatch:
+  workflow_call: # night.yml
+    secrets:
+      AIW_PRIVATE_WORDS:
+        required: false
 
 permissions:
   contents: read
@@ -22,24 +27,48 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2 # the picker compares the merge commit of a pull request with its base
+      # A fault in the picker ends the job red. The steps below ask for != 'false', so a part it did not answer for runs too.
+      - name: Pick the tests this change can reach
+        id: pick
+        shell: powershell
+        run: node tools/pick-tests.mjs ${{ github.event_name == 'pull_request' && '--pull-request' || '--all' }}
       - name: Cache PSScriptAnalyzer
         id: pssa-cache
+        if: steps.pick.outputs.lint != 'false'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/Documents/WindowsPowerShell/Modules/PSScriptAnalyzer
           key: psscriptanalyzer-windows-1.25.0
       - name: Install PSScriptAnalyzer
-        if: steps.pssa-cache.outputs.cache-hit != 'true'
+        if: steps.pick.outputs.lint != 'false' && steps.pssa-cache.outputs.cache-hit != 'true'
         shell: powershell
         run: |
           Install-PackageProvider -Name NuGet -MinimumVersion 2.8.5.201 -Scope CurrentUser -Force | Out-Null
           Install-Module PSScriptAnalyzer -RequiredVersion 1.25.0 -Scope CurrentUser -Force -Repository PSGallery
-      - name: Verify (generated files, BOMs, links, packaging, both test suites, PSScriptAnalyzer)
+      # The tests, the lint and the privacy check are those of tools/verify.ps1, each with its own result.
+      - name: Tests (generated files, BOMs, links and packaging always, the test suites when the change can reach them)
         shell: powershell
         env:
+          PARTS: ${{ steps.pick.outputs.parts }}
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File tests\run-tests.ps1 -Parts "$env:PARTS"
+      - name: Picker test
+        if: ${{ !cancelled() && steps.pick.outputs.picker != 'false' }}
+        shell: powershell
+        run: node tests/pick-tests.test.mjs
+      - name: Lint (PSScriptAnalyzer)
+        if: ${{ !cancelled() && steps.pick.outputs.lint != 'false' }}
+        shell: powershell
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File tools\lint.ps1
+      - name: Privacy check
+        if: ${{ !cancelled() }}
+        shell: bash
+        env:
           AIW_PRIVATE_WORDS: ${{ secrets.AIW_PRIVATE_WORDS }}
-        run: powershell -NoProfile -ExecutionPolicy Bypass -File tools\verify.ps1
+        run: sh tools/privacy-check.sh
       - name: 1-command start (the README's command, sample readings only)
+        if: steps.pick.outputs.start != 'false'
         shell: powershell
         run: |
           $ErrorActionPreference = 'Stop'
@@ -55,7 +84,7 @@ jobs:
       # The pictures that step drew (pill, overview and menu in both themes, render.txt, card-sizes.txt), kept as the
       # run's "render" download so a pull request's look can be checked without a Windows PC.
       - name: Keep the renders
-        if: always()
+        if: always() && steps.pick.outputs.start != 'false'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: render

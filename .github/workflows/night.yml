@@ -1,0 +1,44 @@
+name: Night tests
+
+# Everything that CI can test, 1 time each night from the newest main. It finds a fault in a test that the picker
+# (tools/pick-tests.mjs) left out of a pull request, and it keeps the PSScriptAnalyzer cache that every pull request can read
+# (a cache saved by a pull request is read by that pull request alone). Hosted runners: free for this public repo.
+on:
+  schedule:
+    - cron: '41 8 * * *' # 02:41 US Central, 03:41 in summer
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  all:
+    uses: ./.github/workflows/ci.yml
+    secrets:
+      AIW_PRIVATE_WORDS: ${{ secrets.AIW_PRIVATE_WORDS }}
+
+  # A red night opens 1 issue; while that one is open, each later red night adds a comment to it.
+  report:
+    needs: all
+    if: always() && needs.all.result != 'success' && github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    steps:
+      - name: Open an issue or comment on the open one
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TEXT: "The night run of all tests on `main` did not pass (commit ${{ github.sha }}): ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+        run: |
+          # Found by the marker in its text, because its title can be changed; only an issue of this workflow counts.
+          marker='<!-- night-tests -->'
+          open=$(gh api --paginate "repos/$GH_REPO/issues?state=open&creator=github-actions%5Bbot%5D&per_page=100" \
+            --jq ".[] | select(.pull_request == null and ((.body // \"\") | contains(\"$marker\"))) | .number" | sed -n 1p)
+          if [ -n "$open" ]; then
+            gh issue comment "$open" --body "$TEXT"
+          else
+            gh issue create --title 'Bug - The night run of all tests is red' --body "$TEXT"$'\n\n'"$marker"
+          fi

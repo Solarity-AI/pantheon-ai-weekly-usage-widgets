@@ -454,6 +454,25 @@ foreach ($width in 360, 1536, 2560) {
         }
     }
 }
+# A stale row names a weekday, and "Mon" and "Wed" are wide enough to wrap its line once more (#713). The overview must
+# fit the laptop card without a scroll bar on each day of the week, not only on the day the tests run.
+$laptop = Get-CardLayout 1536 960 1536 872
+Set-CardLayout $laptop
+$tooTall = @(foreach ($day in 0..6) {
+    $then = $clock.AddDays($day)
+    $data = New-PantheonRenderData 'sample' $then
+    ($data.seats | Where-Object name -eq 'Atlas').lastRead = ConvertTo-Unix $then.AddHours(-2)
+    ($data.seats | Where-Object id -eq 'row-1').reset = ConvertTo-Unix $then
+    $script:UI.Rows.Children.Clear(); $script:UI.HeroLines.Children.Clear(); $script:UI.PaceLines.Children.Clear()
+    Update-PantheonView $data $theme @{} $then
+    $rootPanel.Measure([Windows.Size]::new(1564, [double]::PositiveInfinity))
+    $rootPanel.Arrange([Windows.Rect]::new($rootPanel.DesiredSize))
+    $rootPanel.UpdateLayout()
+    $viewer = $script:UI.PantheonScroll
+    if ($viewer.ExtentHeight -gt $viewer.ViewportHeight + 0.5) {
+        "$($then.ToLocalTime().DayOfWeek) $([Math]::Round($viewer.ExtentHeight, 1)) of $([Math]::Round($viewer.ViewportHeight, 1))" }
+})
+Check 'the overview fits the laptop card without a scroll bar on each day of the week' ($tooTall.Count -eq 0) ($tooTall -join ', ')
 # HW redesign (#457): the level ramp. A share is green up to 50%, amber above 50%, orange above 75% and red only at
 # 100%, when the limit is reached; the score is green from 80, amber from 50, neutral below; the pace word is amber
 # when fast or close. Every text colour reads at WCAG AA on both cards.

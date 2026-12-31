@@ -4,6 +4,8 @@ Each release is listed here, newest first. The version is `$script:Version` in `
 
 ## Unreleased
 
+## 1.29.0 (2026-12-30)
+
 **Fixed (Windows):** the Pantheon overview fits a 1536 px laptop screen again on Mondays and Wednesdays: the longer line of a stale account no longer brings up a scroll bar (#713).
 
 **Added (Windows):** `pantheon-usage.ps1` now writes a `collector-heartbeat` timestamp on every completed poll and `watchdog.ps1` monitors both UI and collector heartbeats, automatically replacing a stuck collector on the second consecutive stale check.

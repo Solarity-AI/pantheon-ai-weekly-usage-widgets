@@ -580,7 +580,8 @@ Check 'widget: collector timeout also covers an exited collector whose output pi
 
 # ---- collector timeout stops the whole process tree (#23), including children left by an exited collector
 if (Test-FilterMatchesAny @('collector timeout: parent and child both stopped', 'collector timeout: child left by an exited collector stopped', 'QA-04 #92: uninstall.ps1 stops the widget and its collector child', 'QA-04 #92: install.ps1 stops the widget and its collector child')) {
-foreach ($f in $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Stop-ProcessTree' }, $true)) { . ([scriptblock]::Create($f.Extent.Text)) }
+foreach ($f in $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -in 'Add-CompiledType', 'Initialize-Native', 'Stop-ProcessTree' }, $true)) { . ([scriptblock]::Create($f.Extent.Text)) }
+Initialize-Native
 $ps = Join-Path $PSHOME 'powershell.exe'
 function Get-Children([int]$id) { @(Get-CimInstance Win32_Process -Filter "ParentProcessId = $id" -ErrorAction SilentlyContinue | ForEach-Object { [int]$_.ProcessId }) }
 function Start-Tree([int]$parentSeconds) {
@@ -618,7 +619,7 @@ foreach ($sp in @('uninstall.ps1', 'install.ps1')) {
 
 # ---- QA bug hunt 2026-11-16 (#30, #31, #35, #37, #38): code paths that need Windows, checked in the source
 $insSrc = [IO.File]::ReadAllText((Join-Path $Dir 'install.ps1')); $unSrc = [IO.File]::ReadAllText((Join-Path $Dir 'uninstall.ps1')); $wdSrc = [IO.File]::ReadAllText((Join-Path $Dir 'watchdog.ps1'))
-Check '#35 (source check: WPF timer wiring): widget tick error stops the collector tree (Reset-Refresh)' ($src -match '(?s)function Reset-Refresh \{.*?Stop-ProcessTree' -and $src -match 'catch \{[^}]*Reset-Refresh') ''
+Check '#35 (source check: WPF timer wiring): widget tick error stops the collector tree (Reset-Refresh)' ($src -match '(?s)function Reset-Refresh \{.*?Start-TreeStop \$p' -and $src -match 'catch \{[^}]*Reset-Refresh') ''
 Check '#35: watchdog replace ends each widget tree' ($wdSrc -match '/T /F /PID') ''
 Check '#37 (source check: WPF event wiring): lost mouse capture ends a drag (LostMouseCapture -> Complete-Drag)' ($src -match '(?s)add_LostMouseCapture\(\{.*?Complete-Drag') ''
 Check '#30: reinstall keeps Start with Windows off' ($insSrc -match '\$HadShortcut\s*=\s*Test-Path' -and $insSrc -match 'if \(\$WasInstalled -and -not \$HadShortcut\)') ''
@@ -637,9 +638,94 @@ $wdLog = Join-Path $wdLad 'PantheonWidget\watchdog.log'
 Check '#38: watchdog process query failed -> no start, logged, no state change' ($script:WdStarts -eq 0 -and (Test-Path $wdLog) -and ([IO.File]::ReadAllText($wdLog) -match 'skipped this check') -and -not (Test-Path (Join-Path $wdLad 'PantheonWidget\watchdog-state'))) "starts=$($script:WdStarts)"
 
 # ---- pills stay visible over shell overlays (#24)
-foreach ($fn in 'Initialize-Native') { foreach ($f in $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $fn }, $true)) { . ([scriptblock]::Create($f.Extent.Text)) } }
+foreach ($fn in 'Add-CompiledType', 'Initialize-Native') { foreach ($f in $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $fn }, $true)) { . ([scriptblock]::Create($f.Extent.Text)) } }
 Initialize-Native
 Check 'full screen: Start, Search, Task View, Alt+Tab and the screenshot overlay never hide the pills' ([UsageWidget.Native]::IsShellSurface('Windows.UI.Core.CoreWindow', 'SearchHost') -and [UsageWidget.Native]::IsShellSurface('Windows.UI.Core.CoreWindow', 'StartMenuExperienceHost') -and [UsageWidget.Native]::IsShellSurface('XamlExplorerHostIslandWindow', 'explorer') -and [UsageWidget.Native]::IsShellSurface('XamlWindow', 'SnippingTool') -and [UsageWidget.Native]::IsShellSurface('MultitaskingViewFrame', '')) ''
+# ---- a collector is stopped away from the window: a process list that hangs cannot stop the heartbeat
+if (Test-FilterMatchesAny @('stuck process list: the window goes on and writes its heartbeat', 'stuck process list: no new collector until the limit, then it goes on and logs it', 'stuck process list (guard): nothing on the window''s thread asks for the process list')) {
+foreach ($f in $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -in 'Start-TreeStop', 'Test-TreeStopping', 'Reset-Refresh', 'Write-Heartbeat', 'Write-Log', 'Test-CollectorBusy', 'Complete-Refresh', 'Write-CollectorLog' }, $true)) { . ([scriptblock]::Create($f.Extent.Text)) }
+Add-Type -TypeDefinition 'using System; using System.Collections.Generic; using System.Threading; public static class StuckList { public static ManualResetEvent Go = new ManualResetEvent(false); public static List<int[]> Read() { Go.WaitOne(60000); return new List<int[]>(); } public static Func<List<int[]>> Reader { get { return Read; } } }'
+$tsSave = @{ AppDir = $script:AppDir; LogPath = $script:LogPath; HeartbeatPath = $script:HeartbeatPath }
+$script:AppDir = Join-Path $Root 'tree-stop'; [void](New-Item -ItemType Directory -Path $script:AppDir -Force)
+$script:LogPath = Join-Path $script:AppDir 'widget.log'; $script:HeartbeatPath = Join-Path $script:AppDir 'heartbeat'
+$script:TreeStop = $null; $script:TreeStopLimitSeconds = 20; $script:CollectorTimeoutSeconds = 1; $script:LastCollectorSig = ''
+function Update-View { }
+$goodLister = [UsageWidget.TreeStop]::Lister
+try {
+    [UsageWidget.TreeStop]::Lister = [StuckList]::Reader
+    $stuck = Start-Process -FilePath (Join-Path $PSHOME 'powershell.exe') -WindowStyle Hidden -PassThru -ArgumentList '-NoProfile', '-Command', 'Start-Sleep 90'; $stuckId = $stuck.Id
+    $script:Proc = $stuck; $script:ProcOut = (New-Object 'System.Threading.Tasks.TaskCompletionSource[string]').Task; $script:ProcStarted = [DateTime]::UtcNow.AddSeconds(-5)
+    $clock = [Diagnostics.Stopwatch]::StartNew(); Complete-Refresh; Write-Heartbeat; $took = $clock.ElapsedMilliseconds
+    Check 'stuck process list: the window goes on and writes its heartbeat' ($took -lt 2000 -and (Test-Path $script:HeartbeatPath) -and $null -eq $script:Proc -and $null -ne $script:TreeStop -and -not $script:TreeStop.IsCompleted) "$took ms"
+    $wait1 = Test-TreeStopping; $script:TreeStopAt = [DateTime]::UtcNow.AddSeconds(-21); $task = $script:TreeStop; $wait2 = Test-TreeStopping
+    Check 'stuck process list: no new collector until the limit, then it goes on and logs it' ($wait1 -and -not $wait2 -and [IO.File]::ReadAllText($script:LogPath) -match 'collector stop not finished after 20 s') "$wait1 $wait2"
+    [void][StuckList]::Go.Set(); [void]$task.Wait(10000)
+    Check 'stuck process list: the collector is ended once the list answers' ($null -eq (Get-Process -Id $stuckId -ErrorAction SilentlyContinue)) ''
+} finally { [UsageWidget.TreeStop]::Lister = $goodLister; [void][StuckList]::Go.Set(); foreach ($k in $tsSave.Keys) { Set-Variable -Scope Script -Name $k -Value $tsSave[$k] }; Remove-Item function:Update-View; Stop-Process -Id $stuckId -Force -ErrorAction SilentlyContinue }
+$slow = @($ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.CommandAst] -and $n.GetCommandName() -in 'Get-CimInstance', 'Get-WmiObject', 'Invoke-RestMethod', 'Invoke-WebRequest', 'Get-ScheduledTask', 'Wait-Process' }, $true) | ForEach-Object { "$($_.GetCommandName()) line $($_.Extent.StartLineNumber)" })
+$syncStops = @($ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.CommandAst] -and $n.GetCommandName() -eq 'Stop-ProcessTree' }, $true)).Count
+Check 'stuck process list (guard): nothing on the window''s thread asks for the process list' ($slow.Count -eq 0 -and $syncStops -eq 2) "$($slow -join ', ') sync stops: $syncStops (only Exit and the diagnostics run may wait)"
+}
+
+# ---- every hide and show is logged with its reason; a window hidden by something else comes back
+if (Test-FilterMatchesAny @('pill hidden: the log names the reason, and when it shows again', 'pill hidden by something else: it comes back and the log says so')) {
+foreach ($f in $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -in 'Set-PillHidden', 'Repair-PillVisibility', 'Write-PillState', 'Write-Log' }, $true)) { . ([scriptblock]::Create($f.Extent.Text)) }
+$phSave = @{ AppDir = $script:AppDir; LogPath = $script:LogPath; Pills = $script:Pills }
+$script:AppDir = Join-Path $Root 'pill-hidden'; [void](New-Item -ItemType Directory -Path $script:AppDir -Force)
+$script:LogPath = Join-Path $script:AppDir 'widget.log'; $script:PillStatePath = Join-Path $script:AppDir 'pill-state'
+$phWin = New-Object Windows.Window -Property @{ Width = 10; Height = 10; Left = -4000; Top = -4000; ShowInTaskbar = $false; ShowActivated = $false; WindowStyle = 'None' }
+$phWin.Show(); $ph = @{ Hwnd = (New-Object Windows.Interop.WindowInteropHelper $phWin).Handle; Hidden = $false; Primary = $true; HiddenAt = $null }
+$script:Pills = @($ph); function Start-Refresh { }
+try {
+    Set-PillHidden $ph $true 'a full-screen window is in front (process game, window class Full)'
+    $s1 = [IO.File]::ReadAllText($script:PillStatePath) | ConvertFrom-Json
+    Set-PillHidden $ph $false
+    $s2 = [IO.File]::ReadAllText($script:PillStatePath) | ConvertFrom-Json; $lg = [IO.File]::ReadAllText($script:LogPath)
+    Check 'pill hidden: the log names the reason, and when it shows again' ($lg -match 'pill hidden: a full-screen window is in front \(process game, window class Full\)' -and $lg -match 'pill shown: .*hidden for \d+ s' -and -not $s1.visible -and $s2.visible -and $s2.hwnd -eq $ph.Hwnd.ToInt64()) $lg
+    [void][UsageWidget.Native]::ShowWindow($ph.Hwnd, 0); Repair-PillVisibility $ph
+    Check 'pill hidden by something else: it comes back and the log says so' ([UsageWidget.Native]::IsWindowVisible($ph.Hwnd) -and [IO.File]::ReadAllText($script:LogPath) -match 'its window was hidden although') ''
+} finally { $phWin.Close(); Remove-Item function:Start-Refresh; foreach ($k in $phSave.Keys) { Set-Variable -Scope Script -Name $k -Value $phSave[$k] } }
+}
+
+# ---- watchdog: a pill that stays hidden with no full-screen window in front is a fault
+if (Test-FilterMatchesAny @('watchdog: hidden pill, no full-screen window -> shown again', 'watchdog: hidden pill that will not show -> replace', 'watchdog: hidden behind a full-screen window, visible or not ours -> nothing', 'watchdog: a real hidden window is found and shown again', 'watchdog: 1 alarm line per fault, for a monitoring tool', 'watchdog: scores older than an hour -> 1 alarm until they are fresh', 'watchdog: the full-screen rule has the widget''s own shell lists', 'watchdog: the process list has a time limit')) {
+foreach ($f in $wdAst.FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -in 'Repair-HiddenPill', 'Show-PillWindow', 'Get-PillView', 'Initialize-WatchdogNative', 'Write-WatchdogAlarm', 'Write-WatchdogLog', 'Test-ScoresStale' }, $true)) { . ([scriptblock]::Create($f.Extent.Text)) }
+$wh = Join-Path $Root 'wd-hidden'; [void](New-Item -ItemType Directory -Path $wh -Force); $ps1 = Join-Path $wh 'pill-state'
+$realWin = New-Object Windows.Window -Property @{ Width = 10; Height = 10; Left = -4000; Top = -4000; ShowInTaskbar = $false; ShowActivated = $false; WindowStyle = 'None' }
+$realWin.Show(); $realH = (New-Object Windows.Interop.WindowInteropHelper $realWin).Handle
+[void][UsageWidget.Native]::ShowWindow($realH, 0); Initialize-WatchdogNative
+$seen = @([UsageWidgetWatchdog.Native]::Visible($realH.ToInt64()), ((Get-PillView $realH.ToInt64() @($PID)).visible), ($null -eq (Get-PillView $realH.ToInt64() @(1))))
+Show-PillWindow $realH.ToInt64(); $realWin.Dispatcher.Invoke([Action] { }, 'ApplicationIdle')
+Check 'watchdog: a real hidden window is found and shown again' (-not $seen[0] -and -not $seen[1] -and $seen[2] -and (Get-PillView $realH.ToInt64() @($PID)).visible) "$seen"
+$realWin.Close()
+[IO.File]::WriteAllText($ps1, '{"v":1,"hwnd":5,"visible":false}')
+$script:WdShown = 0; $script:WdView = { @{ visible = $script:WdShown -gt 0; fullscreen = $false } }
+function Get-PillView { & $script:WdView }
+function Show-PillWindow { $script:WdShown++ }
+$r1 = Repair-HiddenPill $ps1 @(1) 0.05 20
+Check 'watchdog: hidden pill, no full-screen window -> shown again' ($r1 -eq 'shown' -and $script:WdShown -eq 1) $r1
+$script:WdView = { @{ visible = $false; fullscreen = $false } }; $r2 = Repair-HiddenPill $ps1 @(1) 0.05 20
+Check 'watchdog: hidden pill that will not show -> replace' ($r2 -eq 'replace') $r2
+$script:WdShown = 0
+$r3 = @(foreach ($v in @{ visible = $false; fullscreen = $true }, @{ visible = $true; fullscreen = $false }, $null) { $script:WdView = { $v }.GetNewClosure(); Repair-HiddenPill $ps1 @(1) 0.05 20 })
+[IO.File]::WriteAllText($ps1, '{"v":1,"hwnd":5,"visible":true}'); $script:WdView = { throw 'a fresh "visible" needs no look' }; $r3 += Repair-HiddenPill $ps1 @(1) 0.05 20
+Check 'watchdog: hidden behind a full-screen window, visible or not ours -> nothing' (($r3 -join ',') -eq 'none,none,none,none' -and $script:WdShown -eq 0) ($r3 -join ',')
+$waSave = $script:AppDir; $script:AppDir = $wh
+try {
+    Write-WatchdogAlarm 'pill-hidden' 'hidden for over 60 s with no full-screen window in front' 'shown again'
+    $al = @([IO.File]::ReadAllLines((Join-Path $wh 'alarms.jsonl'))); $a = $al[0] | ConvertFrom-Json
+    Check 'watchdog: 1 alarm line per fault, for a monitoring tool' ($al.Count -eq 1 -and $a.kind -eq 'pill-hidden' -and $a.action -eq 'shown again' -and "$($al[0])" -match '"at":"\d{4}-\d\d-\d\dT[\d:]{8}Z"' -and [IO.File]::ReadAllText((Join-Path $wh 'watchdog.log')) -match 'ALARM pill-hidden') $al[0]
+} finally { $script:AppDir = $waSave }
+$sc = Join-Path $wh 'day-scores.json'; $sm = Join-Path $wh 'scores-stale'; $s0 = Test-ScoresStale $sc $sm
+[IO.File]::WriteAllText($sc, '{}'); (Get-Item $sc).LastWriteTimeUtc = [DateTime]::UtcNow.AddHours(-2)
+$sr = @($s0, (Test-ScoresStale $sc $sm), (Test-ScoresStale $sc $sm)); (Get-Item $sc).LastWriteTimeUtc = [DateTime]::UtcNow; $sr += Test-ScoresStale $sc $sm
+(Get-Item $sc).LastWriteTimeUtc = [DateTime]::UtcNow.AddHours(-2); $sr += Test-ScoresStale $sc $sm
+Check 'watchdog: scores older than an hour -> 1 alarm until they are fresh' (($sr -join ',') -eq 'False,True,False,False,True') ($sr -join ',')
+$lists = { param($text, $name) (([regex]::Matches(([regex]::Match($text, "(?s)$name = \{(.*?)\};").Groups[1].Value -replace '//[^\n]*', ''), '"[^"]+"') | ForEach-Object { $_.Value }) -join ',') }
+$wdText = [IO.File]::ReadAllText((Join-Path $Dir 'watchdog.ps1'))
+Check 'watchdog: the full-screen rule has the widget''s own shell lists' ((& $lists $wdText 'ShellClasses') -and (& $lists $wdText 'ShellClasses') -eq (& $lists $src 'ShellClasses') -and (& $lists $wdText 'ShellProcesses') -eq (& $lists $src 'ShellProcesses')) (& $lists $wdText 'ShellProcesses')
+Check 'watchdog: the process list has a time limit' (@([regex]::Matches($wdText, 'Get-CimInstance ')).Count -eq @([regex]::Matches($wdText, 'Get-CimInstance [^\n]*-OperationTimeoutSec \d+')).Count) ''
+}
 $pillR = New-Object UsageWidget.RECT; $pillR.Left = 1130; $pillR.Top = 822; $pillR.Right = 1251; $pillR.Bottom = 857
 $barR = New-Object UsageWidget.RECT; $barR.Left = 0; $barR.Top = 816; $barR.Right = 1536; $barR.Bottom = 864
 $menuR = New-Object UsageWidget.RECT; $menuR.Left = 1000; $menuR.Top = 500; $menuR.Right = 1300; $menuR.Bottom = 850

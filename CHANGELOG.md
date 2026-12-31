@@ -4,6 +4,14 @@ Each release is listed here, newest first. The version is `$script:Version` in `
 
 ## Unreleased
 
+## 1.29.1 (2026-12-31)
+
+**Fixed (Windows):** the pill no longer freezes, and no longer stays hidden, while a collector that timed out is being stopped on a PC at full load: that work now runs outside the window, with a limit of 20 seconds.
+
+**Added (Windows):** `widget.log` names the reason of every hide and show of the pill, and the pill comes back by itself when something else hid its window.
+
+**Added (Windows):** the watchdog treats a pill that is hidden for over 60 seconds with no full-screen window in front as a fault: it shows the window again or replaces the widget. Each fault, and scores older than an hour, is 1 line in `alarms.jsonl` in the widget folder.
+
 ## 1.29.0 (2026-12-30)
 
 **Fixed (Windows):** the Pantheon overview fits a 1536 px laptop screen again on Mondays and Wednesdays: the longer line of a stale account no longer brings up a scroll bar (#713).
